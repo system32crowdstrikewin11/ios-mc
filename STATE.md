@@ -1,6 +1,6 @@
 # STATE.md — ios-mc
 Active Phase: Phase 0 — Deep Research Gate (HARD STOP: do NOT start Phase 1 in this chat)
-Next: Inspect `~/ios-mc/iDroid` architecture, privilege paths, display/panel links, and Mali-G615 GPU/PanVK setup to verify unrooted `metal2vulkan` viability before choosing any transport or mod stack.
+Next: Inspect `~/ios-mc/iDroid` architecture, privilege paths, display/panel links, low-res scaling limits, and Mali-G615 GPU/PanVK setup to verify unrooted `metal2vulkan` viability for handheld 3D iPhone + fullscreen Minecraft rendering before choosing any transport or mod stack.
 Stop When: All Phase 0 research & on-device checks are complete, a plain-English Go/No-Go recommendation is confirmed by the owner, `Locked Architecture & Invariants` is filled (if Go), and `STATE.md` is committed, pushed, and packed.
 
 ## Setup, Targets & Pins
@@ -23,7 +23,7 @@ Stop When: All Phase 0 research & on-device checks are complete, a plain-English
 ## Decision Log & Dead Ends (do not retry failed paths)
 | Decision | Why (with evidence) | Dead Ends Ruled Out |
 | --- | --- | --- |
-| Scope locked (Public, unrooted, `metal2vulkan`, MojoLauncher) | Confirmed by owner at bootstrap | Rooted runtime paths |
+| Scope locked (Public, unrooted, `metal2vulkan`, MojoLauncher, handheld 3D iPhone + fullscreen, low-res clean scaling, MC-button nav) | Confirmed by owner at bootstrap | Rooted runtime paths |
 
 ## Verified Facts (checked on source/device — do not re-research)
 - (Populated in Phase 0 from primary sources and on-device checks.)

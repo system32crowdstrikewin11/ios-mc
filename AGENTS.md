@@ -1,7 +1,7 @@
 # AGENTS.md (attach pack-ios-mc.txt at the start of every new chat, then type: start)
 
 ## Project & Target
-- **Goal:** Run iOS inside Minecraft on MojoLauncher using `tiann/iDroid` with `metal2vulkan` GPU rendering on unrooted Android devices.
+- **Goal:** Run iOS inside Minecraft on MojoLauncher using `tiann/iDroid` with `metal2vulkan` GPU rendering on unrooted Android devices, displayed on a handheld 3D iPhone model in Steve's hand (plus fullscreen mode), at low resolution without UI scaling issues, and navigable with Minecraft controls.
 - **Hard Constraints:** Strictly unrooted runtime, `metal2vulkan` GPU rendering, MojoLauncher target, zero telemetry, Termux-only dev (no PC).
 - **Maintainer Machine:** POCO X6 Pro (Dimensity 8300-Ultra / Mali-G615 MC6), Termux-only, no PC. Device is ground truth.
 - **Project Target:** Public (compatible unrooted Android devices running MojoLauncher; verified first on POCO X6 Pro / Dimensity 8300-Ultra / Mali-G615 MC6).
@@ -38,7 +38,7 @@ The owner has only Termux on a phone, no PC, and does not read or edit code by h
 - **Single Memory (`STATE.md`):** Keep `STATE.md` under ~80–100 lines. Update `STATE.md`, commit, push, and run `./pack.sh` after every verified milestone or dead end.
 
 ## Phases
-- **Phase 0 — Deep Research & Empirical Gate:** Verify unrooted `iDroid` requirements, `metal2vulkan`/PanVK stability on Mali-G615 MC6, offscreen frame & input transport options, MojoLauncher co-residency (RAM/GPU/thermal), and Termux/CI build loop; issue Go/No-Go verdict and lock architecture.
+- **Phase 0 — Deep Research & Empirical Gate:** Verify unrooted `iDroid` requirements, `metal2vulkan`/PanVK stability on Mali-G615 MC6, clean low-resolution rendering without iOS scaling breakage, offscreen frame & input transport (Minecraft-button navigation + fullscreen), handheld 3D item/model rendering in Minecraft, MojoLauncher co-residency (RAM/GPU/thermal), and Termux/CI build loop; issue Go/No-Go verdict and lock architecture.
 - **Phase 1 — End-to-End Prototype:** Implement the minimal verified frame + input bridge between `iDroid` and Minecraft on MojoLauncher.
 - **Phase 2 — Core Features & Performance:** Add controls, resolution/pacing tuning, error recovery, and sustained on-device stability.
 - **Phase 3 — Verification, Audit & Repo Polish:** Clean-clone test, secret audit, `README.md` + `HANDOFF.md`, merge `dev` -> `main`.
