@@ -58,3 +58,4 @@ Stop When: Phase 2 Fabric mod + Companion APK are verified on unrooted POCO X6 P
 - 2026-12-19: Phase 2 started — implementing iPhone 14 hardware visuals, rounded screen + notch, lifted hand pose, color presets, expanded controls, and keepalive recovery.
 - 2026-12-19: Rebased Companion onto iDroid 1f53050 (Float32 audio, GPU/PanVK fixes), added --surface-ram 512 co-residency cap, foreground tap pause, 1-tap Low-Res preset restart, and 1st/3rd-person iPhone pose polish.
 - 2026-12-19: Fixed @2 Low-Res preset persistence (.commit() + Settings UI refresh), enabled CameraLink low-memory still path during Bridge Mode to curb lmkd LOW_MEMORY kills, and raised 1st-person iPhone dock clearance.
+- 2026-12-19: Replaced rear circle emblem with anti-aliased bitten Apple logo texture and added mod-side Landscape Left rotation (3D handheld + fullscreen + touch remapping + R keybind).

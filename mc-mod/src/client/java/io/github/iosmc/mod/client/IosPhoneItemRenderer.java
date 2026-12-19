@@ -24,6 +24,7 @@ import net.minecraft.util.math.RotationAxis;
  */
 public final class IosPhoneItemRenderer implements BuiltinItemRendererRegistry.DynamicItemRenderer {
     private static final Identifier CHASSIS_TEX = Identifier.of(IosMcMod.MOD_ID, "textures/item/iphone_chassis.png");
+    private static final Identifier APPLE_LOGO_TEX = Identifier.of(IosMcMod.MOD_ID, "textures/item/apple_logo.png");
 
     // Outer iPhone 14 chassis dimensions in item space (centered at 0.5, 0.5, 0.5)
     private static final float BODY_W = 0.430f;
@@ -64,11 +65,21 @@ public final class IosPhoneItemRenderer implements BuiltinItemRendererRegistry.D
         matrices.translate(0.5f, 0.5f, 0.5f);
 
         if (mode == ModelTransformationMode.FIRST_PERSON_RIGHT_HAND) {
+            if (config.landscape) {
+                matrices.translate(-0.14f, -0.06f, 0.0f);
+            }
             matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(-12f));
             matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-5f));
         } else if (mode == ModelTransformationMode.FIRST_PERSON_LEFT_HAND) {
+            if (config.landscape) {
+                matrices.translate(0.14f, -0.06f, 0.0f);
+            }
             matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(12f));
             matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-5f));
+        }
+        if (config.landscape) {
+            // Rotate 90 deg CCW into Landscape Left (notch on left, power on top, volume on bottom)
+            matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(90f));
         }
 
         final IosPhoneColor color = config.resolvedColor();
@@ -93,9 +104,6 @@ public final class IosPhoneItemRenderer implements BuiltinItemRendererRegistry.D
         drawLoopBack(body, e, BACK_GLASS_LOOP, 0f, 0f, -hz - 0.0010f,
                 color.backR(), color.backG(), color.backB(), light, overlay);
 
-        // 3. Subtle tonal center emblem on rear glass (geometric silhouette, zero trademark assets)
-        drawDiscBack(body, e, CIRCLE_12, 0f, 0.02f, -hz - 0.0018f, 0.044f,
-                color.emblemR(), color.emblemG(), color.emblemB(), light, overlay);
 
         // 4. Tactile flat side buttons + antenna accent bands (iPhone 14 layout)
         int br = color.buttonR(), bg = color.buttonG(), bb = color.buttonB();
@@ -134,7 +142,22 @@ public final class IosPhoneItemRenderer implements BuiltinItemRendererRegistry.D
         drawDiscBack(body, e, CIRCLE_12, camCx + lensOff, camCy - lensOff, islandZ - 0.0018f, 0.009f,
                 34, 34, 40, light, overlay);
 
-        // 6. Live fullbright anti-aliased rounded iOS display + front iPhone 14 notch
+        // 6a. Bitten Apple logo silhouette on rear glass (looking at back: +X is left, -X is right)
+        final float logoHalf = 0.062f;
+        final float logoCy = 0.015f;
+        final float logoZ = -hz - 0.0020f;
+        VertexConsumer logo = vertexConsumers.getBuffer(RenderLayer.getEntityTranslucent(APPLE_LOGO_TEX));
+        int er = color.emblemR(), eg = color.emblemG(), eb = color.emblemB();
+        logo.vertex(e, logoHalf, logoCy - logoHalf, logoZ).color(er, eg, eb, 235).texture(0f, 1f)
+                .overlay(overlay).light(light).normal(e, 0f, 0f, -1f);
+        logo.vertex(e, -logoHalf, logoCy - logoHalf, logoZ).color(er, eg, eb, 235).texture(1f, 1f)
+                .overlay(overlay).light(light).normal(e, 0f, 0f, -1f);
+        logo.vertex(e, -logoHalf, logoCy + logoHalf, logoZ).color(er, eg, eb, 235).texture(1f, 0f)
+                .overlay(overlay).light(light).normal(e, 0f, 0f, -1f);
+        logo.vertex(e, logoHalf, logoCy + logoHalf, logoZ).color(er, eg, eb, 235).texture(0f, 0f)
+                .overlay(overlay).light(light).normal(e, 0f, 0f, -1f);
+
+        // 6b. Live fullbright anti-aliased rounded iOS display + front iPhone 14 notch
         final float sx = SCR_W * 0.5f;
         final float sy = SCR_H * 0.5f;
         final float sz = hz + 0.0030f;

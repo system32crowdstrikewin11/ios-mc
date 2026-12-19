@@ -10,6 +10,7 @@ import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.text.Text;
+import net.minecraft.util.math.RotationAxis;
 import org.lwjgl.glfw.GLFW;
 
 /**
@@ -26,7 +27,7 @@ public final class IosFullscreenScreen extends Screen {
 
     private int scrX, scrY, scrW, scrH;
     private boolean pointerDown;
-    private float lastNormX = 0.5f, lastNormY = 0.5f;
+    private float lastVisualX = 0.5f, lastVisualY = 0.5f;
 
     // Smooth virtual cursor for pure Minecraft keyboard navigation (WASD/Arrows + Space/Enter)
     private boolean virtualCursorActive;
@@ -38,6 +39,7 @@ public final class IosFullscreenScreen extends Screen {
 
     private ButtonWidget colorBtn;
     private ButtonWidget audioBtn;
+    private ButtonWidget rotateBtn;
 
     public IosFullscreenScreen(BridgeClient bridge, IosScreenTexture texture, IosMcConfig config) {
         super(Text.literal("iOS-MC Fullscreen"));
@@ -49,44 +51,48 @@ public final class IosFullscreenScreen extends Screen {
     @Override
     protected void init() {
         lastFrameNs = System.nanoTime();
-        int marginY = 14;
-        scrH = Math.max(120, this.height - marginY * 2);
-        scrW = Math.round(scrH * ASPECT);
-        int maxW = this.width - 210;
-        if (scrW > maxW && maxW > 80) {
-            scrW = maxW;
-            scrH = Math.round(scrW / ASPECT);
+        int btnW = 92;
+        int btnH = 18;
+        int gap = 21;
+        int sideMargin = btnW + 20;
+        int availW = Math.max(110, this.width - sideMargin * 2);
+        int availH = Math.max(100, this.height - 28);
+
+        float targetAspect = config.landscape ? (1f / ASPECT) : ASPECT;
+        scrH = availH;
+        scrW = Math.round(scrH * targetAspect);
+        if (scrW > availW) {
+            scrW = availW;
+            scrH = Math.max(76, Math.round(scrW / targetAspect));
         }
         scrX = (this.width - scrW) / 2;
         scrY = (this.height - scrH) / 2;
 
-        int btnW = 92;
-        int btnH = 18;
-        int gap = 21;
-        int rightX = Math.min(this.width - btnW - 6, scrX + scrW + 14);
-        int y = scrY;
+        int rightX = Math.min(this.width - btnW - 6, Math.max(scrX + scrW + 14, this.width - btnW - 8));
+        int rightStackH = gap * 9 + 3;
+        int y = Math.max(8, (this.height - rightStackH) / 2);
 
         addDrawableChild(ButtonWidget.builder(Text.literal("Home"), b -> bridge.tapHome())
                 .dimensions(rightX, y, btnW, btnH).build());
         y += gap;
         addDrawableChild(ButtonWidget.builder(Text.literal("Swipe Home"), b ->
-                bridge.performSwipe(0.5f, 0.99f, 0.5f, 0.55f, 8, 12, 0))
+                performVisualSwipe(0.5f, 0.99f, 0.5f, 0.55f, 8, 12, 0))
                 .dimensions(rightX, y, btnW, btnH).build());
         y += gap;
         addDrawableChild(ButtonWidget.builder(Text.literal("Switcher"), b ->
-                bridge.performSwipe(0.5f, 0.99f, 0.5f, 0.65f, 8, 14, 180))
+                performVisualSwipe(0.5f, 0.99f, 0.5f, 0.65f, 8, 14, 180))
                 .dimensions(rightX, y, btnW, btnH).build());
         y += gap;
         addDrawableChild(ButtonWidget.builder(Text.literal("Back"), b ->
-                bridge.performSwipe(0.01f, 0.5f, 0.65f, 0.5f, 8, 12, 0))
+                performVisualSwipe(0.01f, 0.5f, 0.65f, 0.5f, 8, 12, 0))
                 .dimensions(rightX, y, btnW, btnH).build());
         y += gap;
         addDrawableChild(ButtonWidget.builder(Text.literal("Ctrl Center"), b ->
-                bridge.performSwipe(0.86f, 0.02f, 0.86f, 0.42f, 8, 12, 0))
+                performVisualSwipe(0.86f, 0.02f, 0.86f, 0.42f, 8, 12, 0))
                 .dimensions(rightX, y, btnW, btnH).build());
         y += gap;
         addDrawableChild(ButtonWidget.builder(Text.literal("Notifs"), b ->
-                bridge.performSwipe(0.18f, 0.02f, 0.18f, 0.48f, 8, 12, 0))
+                performVisualSwipe(0.18f, 0.02f, 0.18f, 0.48f, 8, 12, 0))
                 .dimensions(rightX, y, btnW, btnH).build());
         y += gap;
         int halfW = (btnW - 4) / 2;
@@ -103,7 +109,7 @@ public final class IosFullscreenScreen extends Screen {
 
         // Left-side compact quick settings below status readout
         int leftX = 8;
-        int ly = Math.max(82, scrY + scrH - 86);
+        int ly = Math.max(76, this.height - (gap * 5) - 6);
         colorBtn = addDrawableChild(ButtonWidget.builder(
                 Text.literal("Finish: " + config.resolvedColor().displayName), b -> {
                     IosPhoneColor next = config.resolvedColor().next();
@@ -118,6 +124,10 @@ public final class IosFullscreenScreen extends Screen {
                     config.save();
                     b.setMessage(Text.literal("Audio: " + (config.bridgeAudio ? "On" : "Mute")));
                 }).dimensions(leftX, ly, btnW, btnH).build());
+        ly += gap;
+        rotateBtn = addDrawableChild(ButtonWidget.builder(
+                Text.literal(config.landscape ? "Orient: Land" : "Orient: Port"), b -> toggleLandscape())
+                .dimensions(leftX, ly, btnW, btnH).build());
         ly += gap;
         addDrawableChild(ButtonWidget.builder(Text.literal("Paste Token"), b -> {
             if (client != null) {
@@ -134,6 +144,12 @@ public final class IosFullscreenScreen extends Screen {
             config.flipY = !config.flipY;
             config.save();
         }).dimensions(leftX, ly, btnW, btnH).build());
+    }
+
+    private void toggleLandscape() {
+        config.landscape = !config.landscape;
+        config.save();
+        this.clearAndInit();
     }
 
     @Override
@@ -153,20 +169,31 @@ public final class IosFullscreenScreen extends Screen {
         super.render(context, mouseX, mouseY, delta);
 
         IosPhoneColor color = config.resolvedColor();
-        int railPad = Math.max(6, Math.round(scrW * 0.042f));
-        int bezelPad = Math.max(4, railPad - 2);
-        int outerR = Math.max(10, Math.round((scrW + railPad * 2) * 0.142f));
-        int innerR = Math.max(8, outerR - 2);
+        int shortSide = Math.min(scrW, scrH);
+        int railPad = Math.max(5, Math.round(shortSide * 0.042f));
+        int bezelPad = Math.max(3, railPad - 2);
+        int outerR = Math.max(9, Math.round((shortSide + railPad * 2) * 0.142f));
+        int innerR = Math.max(7, outerR - 2);
 
         // Tactile side button nubs outside the aluminum rails
         int btnT = 2;
         int btnColor = color.buttonArgb();
-        int leftEdge = scrX - railPad - btnT;
-        int rightEdge = scrX + scrW + railPad;
-        context.fill(leftEdge, scrY + Math.round(scrH * 0.17f), leftEdge + btnT, scrY + Math.round(scrH * 0.21f), btnColor);
-        context.fill(leftEdge, scrY + Math.round(scrH * 0.25f), leftEdge + btnT, scrY + Math.round(scrH * 0.33f), btnColor);
-        context.fill(leftEdge, scrY + Math.round(scrH * 0.35f), leftEdge + btnT, scrY + Math.round(scrH * 0.43f), btnColor);
-        context.fill(rightEdge, scrY + Math.round(scrH * 0.27f), rightEdge + btnT, scrY + Math.round(scrH * 0.39f), btnColor);
+        if (!config.landscape) {
+            int leftEdge = scrX - railPad - btnT;
+            int rightEdge = scrX + scrW + railPad;
+            context.fill(leftEdge, scrY + Math.round(scrH * 0.17f), leftEdge + btnT, scrY + Math.round(scrH * 0.21f), btnColor);
+            context.fill(leftEdge, scrY + Math.round(scrH * 0.25f), leftEdge + btnT, scrY + Math.round(scrH * 0.33f), btnColor);
+            context.fill(leftEdge, scrY + Math.round(scrH * 0.35f), leftEdge + btnT, scrY + Math.round(scrH * 0.43f), btnColor);
+            context.fill(rightEdge, scrY + Math.round(scrH * 0.27f), rightEdge + btnT, scrY + Math.round(scrH * 0.39f), btnColor);
+        } else {
+            // Landscape Left (notch on left): volume/mute on bottom rail, power on top rail
+            int botEdge = scrY + scrH + railPad;
+            int topEdge = scrY - railPad - btnT;
+            context.fill(scrX + Math.round(scrW * 0.17f), botEdge, scrX + Math.round(scrW * 0.21f), botEdge + btnT, btnColor);
+            context.fill(scrX + Math.round(scrW * 0.25f), botEdge, scrX + Math.round(scrW * 0.33f), botEdge + btnT, btnColor);
+            context.fill(scrX + Math.round(scrW * 0.35f), botEdge, scrX + Math.round(scrW * 0.43f), botEdge + btnT, btnColor);
+            context.fill(scrX + Math.round(scrW * 0.27f), topEdge, scrX + Math.round(scrW * 0.39f), topEdge + btnT, btnColor);
+        }
 
         // Outer anodized aluminum chassis + inner black OLED glass bezel (rounded iPhone 14 profile)
         fillRoundedRect(context, scrX - railPad, scrY - railPad, scrW + railPad * 2, scrH + railPad * 2,
@@ -177,7 +204,15 @@ public final class IosFullscreenScreen extends Screen {
         // Live alpha-blended rounded iOS display + iPhone 14 notch
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
-        context.drawTexture(texture.id(), scrX, scrY, 0f, 0f, scrW, scrH, scrW, scrH);
+        if (!config.landscape) {
+            context.drawTexture(texture.id(), scrX, scrY, 0f, 0f, scrW, scrH, scrW, scrH);
+        } else {
+            context.getMatrices().push();
+            context.getMatrices().translate(scrX + scrW * 0.5f, scrY + scrH * 0.5f, 0f);
+            context.getMatrices().multiply(RotationAxis.NEGATIVE_Z.rotationDegrees(90f));
+            context.drawTexture(texture.id(), -scrH / 2, -scrW / 2, 0f, 0f, scrH, scrW, scrH, scrW);
+            context.getMatrices().pop();
+        }
         RenderSystem.disableBlend();
 
         // Virtual cursor reticle if navigating with Minecraft WASD/arrow controls
@@ -201,9 +236,9 @@ public final class IosFullscreenScreen extends Screen {
         String stats = texture.width() + "x" + texture.height() + " · " + bridge.rxFps() + " fps" + rtt;
         context.drawTextWithShadow(textRenderer, Text.literal(stats), leftX, ty, 0xFFD1D5DB);
         ty += 13;
-        context.drawTextWithShadow(textRenderer, Text.literal("WASD: Cursor · Shift: Slow"), leftX, ty, 0xFF9CA3AF);
+        context.drawTextWithShadow(textRenderer, Text.literal("WASD: Cursor · R: Rotate"), leftX, ty, 0xFF9CA3AF);
         ty += 10;
-        context.drawTextWithShadow(textRenderer, Text.literal("Space: Tap/Drag · H: Home"), leftX, ty, 0xFF9CA3AF);
+        context.drawTextWithShadow(textRenderer, Text.literal("Space: Tap · H: Home"), leftX, ty, 0xFF9CA3AF);
     }
 
     private void updateSmoothCursor() {
@@ -222,8 +257,27 @@ public final class IosFullscreenScreen extends Screen {
         cursorY = BridgeProtocol.clamp01(cursorY + (dy / len) * speed * dt);
         if (keyTouching && (now - lastCursorDragNs) >= 16_000_000L) {
             lastCursorDragNs = now;
-            bridge.sendTouch(0, BridgeProtocol.TOUCH_MOVE, cursorX, cursorY);
+            sendVisualTouch(BridgeProtocol.TOUCH_MOVE, cursorX, cursorY);
         }
+    }
+
+    private float visualToIosX(float vx, float vy) {
+        return config.landscape ? BridgeProtocol.clamp01(1f - vy) : BridgeProtocol.clamp01(vx);
+    }
+
+    private float visualToIosY(float vx, float vy) {
+        return config.landscape ? BridgeProtocol.clamp01(vx) : BridgeProtocol.clamp01(vy);
+    }
+
+    private void sendVisualTouch(int action, float vx, float vy) {
+        bridge.sendTouch(0, action, visualToIosX(vx, vy), visualToIosY(vx, vy));
+    }
+
+    private void performVisualSwipe(float vx0, float vy0, float vx1, float vy1, int steps, int stepMs, int holdMs) {
+        bridge.performSwipe(
+                visualToIosX(vx0, vy0), visualToIosY(vx0, vy0),
+                visualToIosX(vx1, vy1), visualToIosY(vx1, vy1),
+                steps, stepMs, holdMs);
     }
 
     private static void fillRoundedRect(DrawContext ctx, int x, int y, int w, int h, int radius, int argb) {
@@ -232,9 +286,7 @@ public final class IosFullscreenScreen extends Screen {
             ctx.fill(x, y, x + w, y + h, argb);
             return;
         }
-        // Center solid band
         ctx.fill(x, y + r, x + w, y + h - r, argb);
-        // Rounded top and bottom caps (1px horizontal strips)
         for (int dy = 0; dy < r; dy++) {
             float cy = (r - 0.5f) - dy;
             int inset = r - (int) Math.round(Math.sqrt(Math.max(0.0, (double) r * r - cy * cy)));
@@ -260,9 +312,9 @@ public final class IosFullscreenScreen extends Screen {
         if (button == 0 && insideScreen(mouseX, mouseY)) {
             virtualCursorActive = false;
             pointerDown = true;
-            lastNormX = normX(mouseX);
-            lastNormY = normY(mouseY);
-            bridge.sendTouch(0, BridgeProtocol.TOUCH_DOWN, lastNormX, lastNormY);
+            lastVisualX = normX(mouseX);
+            lastVisualY = normY(mouseY);
+            sendVisualTouch(BridgeProtocol.TOUCH_DOWN, lastVisualX, lastVisualY);
             return true;
         }
         return super.mouseClicked(mouseX, mouseY, button);
@@ -271,9 +323,9 @@ public final class IosFullscreenScreen extends Screen {
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
         if (pointerDown && button == 0) {
-            lastNormX = normX(mouseX);
-            lastNormY = normY(mouseY);
-            bridge.sendTouch(0, BridgeProtocol.TOUCH_MOVE, lastNormX, lastNormY);
+            lastVisualX = normX(mouseX);
+            lastVisualY = normY(mouseY);
+            sendVisualTouch(BridgeProtocol.TOUCH_MOVE, lastVisualX, lastVisualY);
             return true;
         }
         return super.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
@@ -283,9 +335,9 @@ public final class IosFullscreenScreen extends Screen {
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         if (pointerDown && button == 0) {
             pointerDown = false;
-            lastNormX = normX(mouseX);
-            lastNormY = normY(mouseY);
-            bridge.sendTouch(0, BridgeProtocol.TOUCH_UP, lastNormX, lastNormY);
+            lastVisualX = normX(mouseX);
+            lastVisualY = normY(mouseY);
+            sendVisualTouch(BridgeProtocol.TOUCH_UP, lastVisualX, lastVisualY);
             return true;
         }
         return super.mouseReleased(mouseX, mouseY, button);
@@ -294,10 +346,10 @@ public final class IosFullscreenScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
         if (insideScreen(mouseX, mouseY) && Math.abs(verticalAmount) > 0.01) {
-            float x = normX(mouseX);
-            float y = normY(mouseY);
+            float vx = normX(mouseX);
+            float vy = normY(mouseY);
             float dy = verticalAmount > 0 ? 0.16f : -0.16f;
-            bridge.performSwipe(x, y, x, BridgeProtocol.clamp01(y + dy), 5, 10, 0);
+            performVisualSwipe(vx, vy, vx, BridgeProtocol.clamp01(vy + dy), 5, 10, 0);
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
@@ -333,12 +385,16 @@ public final class IosFullscreenScreen extends Screen {
             virtualCursorActive = true;
             if (!keyTouching) {
                 keyTouching = true;
-                bridge.sendTouch(0, BridgeProtocol.TOUCH_DOWN, cursorX, cursorY);
+                sendVisualTouch(BridgeProtocol.TOUCH_DOWN, cursorX, cursorY);
             }
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_H) {
             bridge.tapHome();
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_R) {
+            toggleLandscape();
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_EQUAL || keyCode == GLFW.GLFW_KEY_KP_ADD) {
@@ -376,7 +432,7 @@ public final class IosFullscreenScreen extends Screen {
         }
         if ((keyCode == GLFW.GLFW_KEY_SPACE || keyCode == GLFW.GLFW_KEY_ENTER) && keyTouching) {
             keyTouching = false;
-            bridge.sendTouch(0, BridgeProtocol.TOUCH_UP, cursorX, cursorY);
+            sendVisualTouch(BridgeProtocol.TOUCH_UP, cursorX, cursorY);
             return true;
         }
         return super.keyReleased(keyCode, scanCode, modifiers);
@@ -387,11 +443,11 @@ public final class IosFullscreenScreen extends Screen {
         holdUp = holdDown = holdLeft = holdRight = holdSlow = false;
         if (pointerDown) {
             pointerDown = false;
-            bridge.sendTouch(0, BridgeProtocol.TOUCH_CANCEL, lastNormX, lastNormY);
+            sendVisualTouch(BridgeProtocol.TOUCH_CANCEL, lastVisualX, lastVisualY);
         }
         if (keyTouching) {
             keyTouching = false;
-            bridge.sendTouch(0, BridgeProtocol.TOUCH_CANCEL, cursorX, cursorY);
+            sendVisualTouch(BridgeProtocol.TOUCH_CANCEL, cursorX, cursorY);
         }
         super.removed();
     }
