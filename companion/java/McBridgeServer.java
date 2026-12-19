@@ -38,14 +38,18 @@ final class McBridgeServer {
     private static final int MAGIC_OK    = 0x4B4F434D; // 'MCOK'
     private static final int MAGIC_CFG   = 0x4746434D; // 'MCFG'
     private static final int MAGIC_FRAME = 0x5246434D; // 'MCFR'
-    private static final int MAGIC_PING  = 0x4950434D; // 'MCPI'
-    private static final int MAGIC_PONG  = 0x4F50434D; // 'MCPO'
+    private static final int MAGIC_PING      = 0x4950434D; // 'MCPI'
+    private static final int MAGIC_PONG      = 0x4F50434D; // 'MCPO'
+    private static final int MAGIC_CAM_STATE = 0x5343434D; // 'MCCS'
+    private static final int MAGIC_CAM_FRAME = 0x4643434D; // 'MCCF'
     private static final int MAGIC_TOUCH = 0x43544449; // 'IDTC' (kernel/hostlink.h)
     private static final int MAGIC_KEY   = 0x594B4449; // 'IDKY' (kernel/hostlink.h)
     private static final int MAGIC_TIME  = 0x4D544449; // 'IDTM' (kernel/hostlink.h)
     private static final int MAGIC_NOPIC = 0x504E4449; // 'IDNP' (kernel/hostlink.h)
 
-    private static final int CFG_FLAG_AUDIO = 1 << 0;
+    private static final int CFG_FLAG_AUDIO     = 1 << 0;
+    private static final int CFG_FLAG_LANDSCAPE = 1 << 1;
+    private static final int CFG_FLAG_MC_CAMERA = 1 << 2;
 
     private static final Object LOCK = new Object();
     private static final Object STREAM_LOCK = new Object();
@@ -55,8 +59,12 @@ final class McBridgeServer {
     private static volatile boolean mainForeground;
     private static volatile int reqW, reqH, reqFps;
     private static volatile boolean reqAudio;
+    private static volatile boolean reqLandscape;
+    private static volatile boolean reqMcCamera = true;
     private static volatile int activeW, activeH, activeFps;
     private static volatile boolean activeAudio;
+    private static OutputStream activeOut;
+    private static Object activeWriteLock;
     private static ServerSocket server;
     private static Socket activeClient;
     private static Thread acceptThread;
@@ -148,13 +156,71 @@ final class McBridgeServer {
         }
     }
 
-    private static void applyStreamState(int w, int h, int fps, boolean audio) {
+    static boolean isVirtualCameraActive() {
+        return running && clientConnected && !mainForeground && reqMcCamera;
+    }
+
+    static void onIosCameraModeChanged(int mode) {
+        final OutputStream out;
+        final Object wlock;
+        synchronized (LOCK) {
+            out = activeOut;
+            wlock = activeWriteLock;
+        }
+        if (out == null || wlock == null || !clientConnected) return;
+        final byte[] pkt = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(MAGIC_CAM_STATE).putInt(mode).array();
+        new Thread(() -> {
+            try {
+                synchronized (wlock) {
+                    out.write(pkt);
+                    out.flush();
+                }
+            } catch (IOException ignored) {}
+        }, "mc-cam-state-tx").start();
+    }
+
+    /** Synthetic 152-byte MotionSample for MotionLink so iOS auto-rotates to match Minecraft's phone orientation. */
+    static byte[] virtualMotionSample() {
+        if (!running || !clientConnected || mainForeground) return null;
+        final boolean land = reqLandscape;
+        final long now = android.os.SystemClock.elapsedRealtimeNanos();
+        // Valid bits: Accelerometer (0), Gyro (1), Gravity (3), Linear (4), Rotation (5)
+        final int mask = (1 << 0) | (1 << 1) | (1 << 3) | (1 << 4) | (1 << 5);
+        final float gx = land ? 9.80665f : 0f;
+        final float gy = land ? 0f : 9.80665f;
+        final float gz = 0f;
+        ByteBuffer data = ByteBuffer.allocate(152).order(ByteOrder.LITTLE_ENDIAN);
+        data.putInt(mask).putInt(3).putLong(now);
+        for (int i = 0; i < 6; i++) data.putLong(now);
+        // Accelerometer, Gyro, Magnetometer, Gravity, Linear
+        data.putFloat(gx).putFloat(gy).putFloat(gz);
+        data.putFloat(0f).putFloat(0f).putFloat(0f);
+        data.putFloat(0f).putFloat(0f).putFloat(0f);
+        data.putFloat(gx).putFloat(gy).putFloat(gz);
+        data.putFloat(0f).putFloat(0f).putFloat(0f);
+        // CMQuaternion [x, y, z, w]: Portrait upright vs Landscape Left (90 deg CCW)
+        if (land) {
+            data.putFloat(0.5f).putFloat(-0.5f).putFloat(0.5f).putFloat(0.5f);
+        } else {
+            data.putFloat(0.70710678f).putFloat(0f).putFloat(0f).putFloat(0.70710678f);
+        }
+        data.putFloat(-1f).putFloat(-1f);
+        return data.array();
+    }
+
+    private static void applyStreamState(int w, int h, int fps, boolean audio, boolean landscape, boolean mcCamera) {
         synchronized (LOCK) {
             reqW = w;
             reqH = h;
             reqFps = fps;
             reqAudio = audio;
+            reqLandscape = landscape;
+            reqMcCamera = mcCamera;
             reconcileStreamLocked();
+        }
+        if (isVirtualCameraActive()) {
+            CameraLink.onBridgeVirtualCameraReady();
         }
     }
 
@@ -238,7 +304,11 @@ final class McBridgeServer {
             if (running) Log.w(TAG, "bridge accept loop ended", e);
         } finally {
             clientConnected = false;
-            applyStreamState(0, 0, 0, false);
+            synchronized (LOCK) {
+                activeOut = null;
+                activeWriteLock = null;
+            }
+            applyStreamState(0, 0, 0, false, false, true);
         }
     }
 
@@ -288,8 +358,16 @@ final class McBridgeServer {
                 out.flush();
             }
 
+            synchronized (LOCK) {
+                activeOut = out;
+                activeWriteLock = writeLock;
+            }
             clientConnected = true;
-            applyStreamState(320, 692, 30, true);
+            applyStreamState(320, 692, 30, true, false, true);
+            int curCamMode = CameraLink.activeMode();
+            if (curCamMode != 0) {
+                onIosCameraModeChanged(curCamMode);
+            }
             Log.i(TAG, "Minecraft client authenticated");
 
             final Socket clientSock = s;
@@ -310,7 +388,10 @@ final class McBridgeServer {
                     int fps = b.getShort() & 0xFFFF;
                     int flags = b.getShort() & 0xFFFF;
                     b.getInt();   // reserved
-                    applyStreamState(rw, rh, fps, (flags & CFG_FLAG_AUDIO) != 0);
+                    applyStreamState(rw, rh, fps,
+                            (flags & CFG_FLAG_AUDIO) != 0,
+                            (flags & CFG_FLAG_LANDSCAPE) != 0,
+                            (flags & CFG_FLAG_MC_CAMERA) != 0);
                 } else if (pktMagic == MAGIC_TOUCH) {
                     in.readFully(body16);
                     panelRelay.sendTimedPacket(MAGIC_TOUCH, body16);
@@ -326,6 +407,20 @@ final class McBridgeServer {
                         out.write(pong.array());
                         out.flush();
                     }
+                } else if (pktMagic == MAGIC_CAM_FRAME) {
+                    in.readFully(body12);
+                    ByteBuffer cb = ByteBuffer.wrap(body12).order(ByteOrder.LITTLE_ENDIAN);
+                    int cw = cb.getShort() & 0xFFFF;
+                    int ch = cb.getShort() & 0xFFFF;
+                    cb.getInt(); // camFlags
+                    int clen = cb.getInt();
+                    if (clen <= 0 || clen > 1920 * 1080 * 2) {
+                        Log.w(TAG, "invalid cam frame len=" + clen);
+                        break;
+                    }
+                    byte[] nv12 = new byte[clen];
+                    in.readFully(nv12);
+                    CameraLink.pushVirtualFrame(cw, ch, nv12);
                 } else {
                     Log.w(TAG, "unknown bridge packet: 0x" + Integer.toHexString(pktMagic));
                     break;
@@ -335,7 +430,11 @@ final class McBridgeServer {
             Log.i(TAG, "Minecraft client disconnected: " + e.getMessage());
         } finally {
             clientConnected = false;
-            applyStreamState(0, 0, 0, false);
+            synchronized (LOCK) {
+                activeOut = null;
+                activeWriteLock = null;
+            }
+            applyStreamState(0, 0, 0, false, false, true);
             panelRelay.close();
             closeQuiet(s);
             if (frameSender != null) {

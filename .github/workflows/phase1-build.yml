@@ -64,10 +64,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.14.2
+          cache-read-only: false
       - name: Build & test Fabric 1.21.1 mod
         working-directory: mc-mod
         run: |
-          gradle test build --no-daemon --stacktrace
+          for attempt in 1 2 3; do
+            if gradle test build --no-daemon --max-workers=2 --stacktrace; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            echo "Gradle attempt $attempt failed; retrying in 20s..."
+            sleep 20
+          done
           ls -lh build/libs/
       - uses: actions/upload-artifact@v4
         with:

@@ -27,6 +27,7 @@ public final class IosMcConfig {
     public String phoneColor = IosPhoneColor.PURPLE.id;
     public boolean bridgeAudio = true;
     public boolean landscape = false;
+    public boolean mcCamera = true;
 
     public IosPhoneColor resolvedColor() {
         return IosPhoneColor.byId(phoneColor);
@@ -59,6 +60,7 @@ public final class IosMcConfig {
             cfg.phoneColor = IosPhoneColor.byId(props.getProperty("phoneColor", IosPhoneColor.PURPLE.id)).id;
             cfg.bridgeAudio = Boolean.parseBoolean(props.getProperty("bridgeAudio", "true"));
             cfg.landscape = Boolean.parseBoolean(props.getProperty("landscape", "false"));
+            cfg.mcCamera = Boolean.parseBoolean(props.getProperty("mcCamera", "true"));
         } catch (IOException ignored) {
         }
         return cfg;
@@ -79,6 +81,7 @@ public final class IosMcConfig {
         props.setProperty("phoneColor", resolvedColor().id);
         props.setProperty("bridgeAudio", Boolean.toString(bridgeAudio));
         props.setProperty("landscape", Boolean.toString(landscape));
+        props.setProperty("mcCamera", Boolean.toString(mcCamera));
         try {
             Path p = path();
             Files.createDirectories(p.getParent());

@@ -58,6 +58,8 @@ public final class BridgeClient {
 
     private volatile int lastPingSeq;
     private volatile long lastPingSentNs;
+    private volatile int activeCameraMode = BridgeProtocol.CAM_MODE_OFF;
+    private volatile byte[] pendingCamPacket;
 
     private Socket activeSocket;
     private Thread netThread;
@@ -131,8 +133,19 @@ public final class BridgeClient {
         return reconnectCount;
     }
 
-    public void requestStream(int w, int h, int fps, boolean audio) {
-        int flags = audio ? BridgeProtocol.CFG_FLAG_AUDIO : 0;
+    public int activeCameraMode() {
+        return connected ? activeCameraMode : BridgeProtocol.CAM_MODE_OFF;
+    }
+
+    public void sendCameraFrame(int width, int height, int flags, byte[] nv12) {
+        if (!connected || activeCameraMode == BridgeProtocol.CAM_MODE_OFF) return;
+        pendingCamPacket = BridgeProtocol.encodeCameraFrame(width, height, flags, nv12);
+    }
+
+    public void requestStream(int w, int h, int fps, boolean audio, boolean landscape, boolean mcCamera) {
+        int flags = (audio ? BridgeProtocol.CFG_FLAG_AUDIO : 0)
+                | (landscape ? BridgeProtocol.CFG_FLAG_LANDSCAPE : 0)
+                | (mcCamera ? BridgeProtocol.CFG_FLAG_MC_CAMERA : 0);
         if (w == wantW && h == wantH && fps == wantFps && flags == wantFlags) return;
         wantW = w;
         wantH = h;
@@ -265,6 +278,8 @@ public final class BridgeClient {
                 status = "Reconnecting: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             } finally {
                 connected = false;
+                activeCameraMode = BridgeProtocol.CAM_MODE_OFF;
+                pendingCamPacket = null;
                 rxFps = 0;
                 rttMs = -1;
                 activeSocket = null;
@@ -283,9 +298,16 @@ public final class BridgeClient {
         int pingSeq = 1;
         try {
             while (running && connected && !s.isClosed()) {
-                byte[] pkt = sendQueue.poll(500, TimeUnit.MILLISECONDS);
+                long pollMs = (activeCameraMode != BridgeProtocol.CAM_MODE_OFF) ? 12 : 250;
+                byte[] pkt = sendQueue.poll(pollMs, TimeUnit.MILLISECONDS);
                 if (pkt != null) {
                     out.write(pkt);
+                    out.flush();
+                }
+                byte[] camPkt = pendingCamPacket;
+                if (camPkt != null) {
+                    pendingCamPacket = null;
+                    out.write(camPkt);
                     out.flush();
                 }
                 long now = System.nanoTime();
@@ -316,6 +338,15 @@ public final class BridgeClient {
                     long dtMs = Math.max(0L, (System.nanoTime() - lastPingSentNs) / 1_000_000L);
                     rttMs = (int) Math.min(9999L, dtMs);
                 }
+                continue;
+            }
+            if (magic == BridgeProtocol.MAGIC_CAM_STATE) {
+                in.readFully(hdr20, 4, 4);
+                activeCameraMode = ByteBuffer.wrap(hdr20, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+                if (activeCameraMode == BridgeProtocol.CAM_MODE_OFF) {
+                    pendingCamPacket = null;
+                }
+                LOG.info("iOS virtual camera mode -> {}", activeCameraMode);
                 continue;
             }
             if (magic != BridgeProtocol.MAGIC_FRAME) {

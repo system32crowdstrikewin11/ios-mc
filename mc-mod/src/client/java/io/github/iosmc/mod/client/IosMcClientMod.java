@@ -24,6 +24,7 @@ public final class IosMcClientMod implements ClientModInitializer {
     private static IosMcConfig config;
     private static BridgeClient bridge;
     private static IosScreenTexture screenTexture;
+    private static McVirtualCamera virtualCamera;
 
     private static KeyBinding openFullscreenKey;
     private static KeyBinding homeKey;
@@ -33,6 +34,8 @@ public final class IosMcClientMod implements ClientModInitializer {
         config = IosMcConfig.load();
         bridge = new BridgeClient(config);
         screenTexture = new IosScreenTexture();
+        virtualCamera = new McVirtualCamera(bridge, config);
+        virtualCamera.register();
 
         IosPhoneItem.clientOpenScreenHook = IosMcClientMod::openFullscreen;
         BuiltinItemRendererRegistry.INSTANCE.register(
@@ -57,12 +60,13 @@ public final class IosMcClientMod implements ClientModInitializer {
             boolean fullscreen = client.currentScreen instanceof IosFullscreenScreen;
             boolean handheld = !fullscreen && holdingPhone(client);
             if (fullscreen) {
-                bridge.requestStream(config.fullscreenWidth, config.fullscreenHeight, config.fullscreenFps, config.bridgeAudio);
+                bridge.requestStream(config.fullscreenWidth, config.fullscreenHeight, config.fullscreenFps, config.bridgeAudio, config.landscape, config.mcCamera);
             } else if (handheld) {
-                bridge.requestStream(config.handheldWidth, config.handheldHeight, config.handheldFps, config.bridgeAudio);
+                bridge.requestStream(config.handheldWidth, config.handheldHeight, config.handheldFps, config.bridgeAudio, config.landscape, config.mcCamera);
             } else {
-                bridge.requestStream(0, 0, 0, false);
+                bridge.requestStream(0, 0, 0, false, config.landscape, config.mcCamera);
             }
+            virtualCamera.tickPerspective(client);
 
             BridgeClient.FrameSnapshot snap = bridge.pollNewFrame();
             if (snap != null) {
@@ -145,6 +149,20 @@ public final class IosMcClientMod implements ClientModInitializer {
                                     config.bridgeAudio = !config.bridgeAudio;
                                     config.save();
                                     ctx.getSource().sendFeedback(Text.literal("[iOS-MC] Background iOS audio: " + (config.bridgeAudio ? "ON" : "MUTED")));
+                                    return 1;
+                                }))
+                        .then(ClientCommandManager.literal("camera")
+                                .executes(ctx -> {
+                                    config.mcCamera = !config.mcCamera;
+                                    config.save();
+                                    ctx.getSource().sendFeedback(Text.literal("[iOS-MC] Virtual Minecraft Camera: " + (config.mcCamera ? "ON (In-Game World)" : "OFF (Hardware)")));
+                                    return 1;
+                                }))
+                        .then(ClientCommandManager.literal("rotate")
+                                .executes(ctx -> {
+                                    config.landscape = !config.landscape;
+                                    config.save();
+                                    ctx.getSource().sendFeedback(Text.literal("[iOS-MC] iPhone orientation: " + (config.landscape ? "Landscape" : "Portrait")));
                                     return 1;
                                 }))
                         .then(ClientCommandManager.literal("fps")

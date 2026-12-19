@@ -15,14 +15,16 @@ public final class BridgeProtocol {
     public static final int PROTOCOL_VERSION = 1;
     public static final int DEFAULT_PORT = 27045;
 
-    public static final int MAGIC_HELLO = 0x42434D49; // 'IMCB'
-    public static final int MAGIC_OK    = 0x4B4F434D; // 'MCOK'
-    public static final int MAGIC_CFG   = 0x4746434D; // 'MCFG'
-    public static final int MAGIC_FRAME = 0x5246434D; // 'MCFR'
-    public static final int MAGIC_PING  = 0x4950434D; // 'MCPI'
-    public static final int MAGIC_PONG  = 0x4F50434D; // 'MCPO'
-    public static final int MAGIC_TOUCH = 0x43544449; // 'IDTC'
-    public static final int MAGIC_KEY   = 0x594B4449; // 'IDKY'
+    public static final int MAGIC_HELLO     = 0x42434D49; // 'IMCB'
+    public static final int MAGIC_OK        = 0x4B4F434D; // 'MCOK'
+    public static final int MAGIC_CFG       = 0x4746434D; // 'MCFG'
+    public static final int MAGIC_FRAME     = 0x5246434D; // 'MCFR'
+    public static final int MAGIC_PING      = 0x4950434D; // 'MCPI'
+    public static final int MAGIC_PONG      = 0x4F50434D; // 'MCPO'
+    public static final int MAGIC_CAM_STATE = 0x5343434D; // 'MCCS' (Companion -> MC)
+    public static final int MAGIC_CAM_FRAME = 0x4643434D; // 'MCCF' (MC -> Companion)
+    public static final int MAGIC_TOUCH     = 0x43544449; // 'IDTC'
+    public static final int MAGIC_KEY       = 0x594B4449; // 'IDKY'
 
     public static final int TOUCH_DOWN   = 0;
     public static final int TOUCH_MOVE   = 1;
@@ -36,10 +38,21 @@ public final class BridgeProtocol {
     public static final int USAGE_VOLUME_UP   = 0xE9;
     public static final int USAGE_VOLUME_DOWN = 0xEA;
 
-    public static final int CFG_FLAG_AUDIO = 1 << 0;
+    public static final int CFG_FLAG_AUDIO     = 1 << 0;
+    public static final int CFG_FLAG_LANDSCAPE = 1 << 1;
+    public static final int CFG_FLAG_MC_CAMERA = 1 << 2;
 
     public static final int FRAME_FLAG_GPU     = 1 << 0;
     public static final int FRAME_FLAG_UPRIGHT = 1 << 1;
+
+    public static final int CAM_MODE_OFF        = 0;
+    public static final int CAM_MODE_BACK       = 5;
+    public static final int CAM_MODE_BACK_WIDE  = 6;
+    public static final int CAM_MODE_FRONT      = 7;
+
+    public static final int VCAM_WIDTH  = 640;
+    public static final int VCAM_HEIGHT = 480;
+    public static final int VCAM_NV12_LEN = VCAM_WIDTH * VCAM_HEIGHT * 3 / 2;
 
     private BridgeProtocol() {}
 
@@ -92,6 +105,17 @@ public final class BridgeProtocol {
     public static byte[] encodePing(int seq) {
         ByteBuffer buf = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(MAGIC_PING).putInt(seq);
+        return buf.array();
+    }
+
+    public static byte[] encodeCameraFrame(int width, int height, int flags, byte[] nv12) {
+        ByteBuffer buf = ByteBuffer.allocate(16 + nv12.length).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(MAGIC_CAM_FRAME)
+                .putShort((short) width)
+                .putShort((short) height)
+                .putInt(flags)
+                .putInt(nv12.length)
+                .put(nv12);
         return buf.array();
     }
 

@@ -310,8 +310,8 @@ replace_exact(
 gpu_java = work / "app/src/dev/idroid/panel/Gpu.java"
 replace_exact(
     gpu_java,
-    '                List<String> cmd = a.command(c, host);\n                cmd.addAll(hostFlags(home));',
-    '                List<String> cmd = a.command(c, host);\n                cmd.addAll(hostFlags(home));\n                if (c.getSharedPreferences("panel", android.content.Context.MODE_PRIVATE).getBoolean("mc_bridge_enabled", false) && !cmd.contains("--surface-ram")) {\n                    Collections.addAll(cmd, "--surface-ram", "512");\n                }',
+    '                List<String> cmd = a.command(libs, host, policy.turnip);\n                cmd.addAll(hostFlags(home));',
+    '                List<String> cmd = a.command(libs, host, policy.turnip);\n                cmd.addAll(hostFlags(home));\n                if (c.getSharedPreferences("panel", android.content.Context.MODE_PRIVATE).getBoolean("mc_bridge_enabled", false) && !cmd.contains("--surface-ram")) {\n                    Collections.addAll(cmd, "--surface-ram", "512");\n                }',
     "Gpu.java 512 MiB surface-ram co-residency cap",
 )
 
@@ -323,6 +323,161 @@ replace_exact(
     '        if (constrainedMemory(context)) {\n            Size preview = previewSize(context, sizes);\n            if (preview != null) return preview;',
     '        if (constrainedMemory(context) || context.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean("mc_bridge_enabled", false)) {\n            Size preview = previewSize(context, sizes);\n            if (preview != null) return preview;',
     "CameraLink.java co-residency low-memory still path",
+)
+
+# 5d. Patch CameraLink.java to accept Virtual Minecraft Camera NV12 frames when Minecraft is connected
+replace_exact(
+    camera_java,
+    '        Size sentPreview, sentStill;\n        Client(LocalSocket socket, boolean front, boolean wide) {',
+    '        Size sentPreview, sentStill;\n        volatile boolean virtual;\n        volatile boolean virtualHeaderSent;\n        final java.util.concurrent.atomic.AtomicInteger pendingVirtualShots = new java.util.concurrent.atomic.AtomicInteger();\n        final Object writeLock = new Object();\n        Client(LocalSocket socket, boolean front, boolean wide) {',
+    "CameraLink.java Client virtual fields",
+)
+replace_exact(
+    camera_java,
+    '    private volatile Client current;\n',
+    '    private static volatile CameraLink instance;\n    private final java.util.concurrent.atomic.AtomicBoolean virtualSending = new java.util.concurrent.atomic.AtomicBoolean(false);\n    private volatile Client current;\n',
+    "CameraLink.java static instance",
+)
+replace_exact(
+    camera_java,
+    '        new Thread(this::serve, "camera-link").start();\n    }',
+    '        instance = this;\n        new Thread(this::serve, "camera-link").start();\n    }',
+    "CameraLink.java assign instance",
+)
+replace_exact(
+    camera_java,
+    '            Client active = client;\n            activity.runOnUiThread(() -> startWhenAllowed(active));',
+    '            Client active = client;\n            McBridgeServer.onIosCameraModeChanged(mode);\n            if (McBridgeServer.isVirtualCameraActive()) {\n                active.virtual = true;\n                sendVirtualHeader(active);\n            } else {\n                activity.runOnUiThread(() -> startWhenAllowed(active));\n            }',
+    "CameraLink.java handleClient virtual hook",
+)
+replace_exact(
+    camera_java,
+    '                if (wasCurrent) Log.i("iDroidCamera", "stream ended" + (paused ? " while away" : ""));',
+    '                if (wasCurrent) McBridgeServer.onIosCameraModeChanged(0);\n                if (wasCurrent) Log.i("iDroidCamera", "stream ended" + (paused ? " while away" : ""));',
+    "CameraLink.java notify mode 0 on close",
+)
+replace_exact(
+    camera_java,
+    '    private void startWhenAllowed(Client client) {\n        if (closed || paused || current != client || requestingPermission) return;',
+    '    private void startWhenAllowed(Client client) {\n        if (closed || paused || current != client || requestingPermission || client.virtual) return;',
+    "CameraLink.java skip hardware open for virtual client",
+)
+replace_exact(
+    camera_java,
+    '    private void captureStill(Client client) {\n        if (current != client || activeClient != client || session == null) return;',
+    '    private void captureStill(Client client) {\n        if (current == client && client.virtual) {\n            client.pendingVirtualShots.incrementAndGet();\n            return;\n        }\n        if (current != client || activeClient != client || session == null) return;',
+    "CameraLink.java virtual shutter shot",
+)
+replace_exact(
+    camera_java,
+    '    void pause() {',
+    """    static int activeMode() {
+        CameraLink inst = instance;
+        if (inst == null || inst.closed) return 0;
+        Client c = inst.current;
+        if (c == null) return 0;
+        return c.front ? 7 : (c.wide ? 6 : 5);
+    }
+
+    static void onBridgeVirtualCameraReady() {
+        CameraLink inst = instance;
+        if (inst == null || inst.closed) return;
+        Client c = inst.current;
+        if (c == null) return;
+        if (!c.virtual && inst.paused && c.sentPreview == null) {
+            c.virtual = true;
+            inst.sendVirtualHeader(c);
+        }
+        McBridgeServer.onIosCameraModeChanged(c.front ? 7 : (c.wide ? 6 : 5));
+    }
+
+    private void sendVirtualHeader(Client client) {
+        sender.post(() -> {
+            synchronized (client.writeLock) {
+                if (client.virtualHeaderSent || current != client || closed) return;
+                try {
+                    ByteBuffer dimensions = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+                    dimensions.putInt(640).putInt(480).putInt(640).putInt(480);
+                    client.socket.getOutputStream().write(dimensions.array());
+                    client.sentPreview = new Size(640, 480);
+                    client.sentStill = new Size(640, 480);
+                    client.virtualHeaderSent = true;
+                    Log.i("iDroidCamera", "Virtual MC camera stream header sent (640x480)");
+                } catch (IOException e) {
+                    disconnect(client.socket);
+                }
+            }
+        });
+    }
+
+    static void pushVirtualFrame(int width, int height, byte[] nv12) {
+        CameraLink inst = instance;
+        if (inst == null || inst.closed) return;
+        Client c = inst.current;
+        if (c == null) return;
+        if (!c.virtual) {
+            if (inst.paused && c.sentPreview == null) {
+                c.virtual = true;
+                inst.sendVirtualHeader(c);
+            } else {
+                return;
+            }
+        }
+        if (width != 640 || height != 480 || nv12.length != width * height * 3 / 2) return;
+        if (!inst.virtualSending.compareAndSet(false, true)) return;
+        inst.sender.post(() -> {
+            try {
+                synchronized (c.writeLock) {
+                    if (inst.current != c || inst.closed) return;
+                    if (!c.virtualHeaderSent) {
+                        ByteBuffer dimensions = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+                        dimensions.putInt(640).putInt(480).putInt(640).putInt(480);
+                        c.socket.getOutputStream().write(dimensions.array());
+                        c.sentPreview = new Size(640, 480);
+                        c.sentStill = new Size(640, 480);
+                        c.virtualHeaderSent = true;
+                    }
+                    int shots = c.pendingVirtualShots.get();
+                    boolean isShot = shots > 0 && c.pendingVirtualShots.compareAndSet(shots, shots - 1);
+                    byte[] hdr = new byte[9];
+                    hdr[0] = (byte) (isShot ? 1 : 0);
+                    ByteBuffer.wrap(hdr).order(ByteOrder.LITTLE_ENDIAN).putLong(1, android.os.SystemClock.elapsedRealtimeNanos());
+                    OutputStream out = c.socket.getOutputStream();
+                    out.write(hdr);
+                    out.write(nv12);
+                }
+            } catch (IOException e) {
+                disconnect(c.socket);
+            } finally {
+                inst.virtualSending.set(false);
+            }
+        });
+    }
+
+    void pause() {""",
+    "CameraLink.java virtual frame delivery helpers",
+)
+
+# 5e. Patch MotionLink.java to serve synthetic Portrait / Landscape Left MotionSample while Minecraft is connected
+motion_java = work / "app/src/dev/idroid/panel/MotionLink.java"
+replace_exact(
+    motion_java,
+    """                synchronized (this) {
+                    if (users == 0) continue;
+                    byte[] data = sample();
+                    if (data != null) client.getOutputStream().write(data);
+                }""",
+    """                byte[] virtualData = McBridgeServer.virtualMotionSample();
+                if (virtualData != null) {
+                    client.getOutputStream().write(virtualData);
+                    continue;
+                }
+                synchronized (this) {
+                    if (users == 0) continue;
+                    byte[] data = sample();
+                    if (data != null) client.getOutputStream().write(data);
+                }""",
+    "MotionLink.java virtual orientation bridge hook",
 )
 
 # 6. Disable upstream tiann/iDroid update checks & point repo links to ios-mc (TRADEMARKS.md)
