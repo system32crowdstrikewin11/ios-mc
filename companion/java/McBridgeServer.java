@@ -40,8 +40,11 @@ final class McBridgeServer {
     private static final int MAGIC_FRAME = 0x5246434D; // 'MCFR'
     private static final int MAGIC_PING      = 0x4950434D; // 'MCPI'
     private static final int MAGIC_PONG      = 0x4F50434D; // 'MCPO'
-    private static final int MAGIC_CAM_STATE = 0x5343434D; // 'MCCS'
-    private static final int MAGIC_CAM_FRAME = 0x4643434D; // 'MCCF'
+    private static final int MAGIC_AUDIO       = 0x5541434D; // 'MCAU'
+    private static final int MAGIC_CAM_STATE   = 0x5343434D; // 'MCCS'
+    private static final int MAGIC_CAM_FRAME   = 0x4643434D; // 'MCCF'
+    private static final int MAGIC_GAMEPAD_DEV = 0x44474449; // 'IDGD'
+    private static final int MAGIC_GAMEPAD     = 0x50474449; // 'IDGP'
     private static final int MAGIC_TOUCH = 0x43544449; // 'IDTC' (kernel/hostlink.h)
     private static final int MAGIC_KEY   = 0x594B4449; // 'IDKY' (kernel/hostlink.h)
     private static final int MAGIC_TIME  = 0x4D544449; // 'IDTM' (kernel/hostlink.h)
@@ -68,7 +71,7 @@ final class McBridgeServer {
     private static ServerSocket server;
     private static Socket activeClient;
     private static Thread acceptThread;
-    private static AudioLink bridgeAudio;
+    private static BridgeAudioStream bridgeAudio;
 
     private McBridgeServer() {}
 
@@ -127,18 +130,19 @@ final class McBridgeServer {
     }
 
     private static void syncBridgeAudioLocked() {
-        boolean want = running && clientConnected && activeAudio && !mainForeground && appContext != null;
+        boolean want = running && clientConnected && activeAudio && !mainForeground
+                && appContext != null && activeOut != null && activeWriteLock != null;
         if (want) {
             if (bridgeAudio == null) {
-                AudioLink a = new AudioLink();
-                a.start(appContext, AudioLink.socketPath(appContext));
+                BridgeAudioStream a = new BridgeAudioStream(appContext, activeOut, activeWriteLock);
+                a.start();
                 bridgeAudio = a;
-                Log.i(TAG, "Background bridge AudioLink started");
+                Log.i(TAG, "Foreground OpenAL audio bridge stream started");
             }
         } else if (bridgeAudio != null) {
             bridgeAudio.stop();
             bridgeAudio = null;
-            Log.i(TAG, "Background bridge AudioLink stopped");
+            Log.i(TAG, "Foreground OpenAL audio bridge stream stopped");
         }
     }
 
@@ -398,6 +402,14 @@ final class McBridgeServer {
                 } else if (pktMagic == MAGIC_KEY) {
                     in.readFully(body16);
                     panelRelay.sendRawPacket(MAGIC_KEY, body16);
+                } else if (pktMagic == MAGIC_GAMEPAD_DEV) {
+                    byte[] body184 = new byte[184];
+                    in.readFully(body184);
+                    panelRelay.sendVarPacket(MAGIC_GAMEPAD_DEV, body184);
+                } else if (pktMagic == MAGIC_GAMEPAD) {
+                    byte[] body28 = new byte[28];
+                    in.readFully(body28);
+                    panelRelay.sendTimedVarPacket(MAGIC_GAMEPAD, body28);
                 } else if (pktMagic == MAGIC_PING) {
                     byte[] seqBytes = new byte[4];
                     in.readFully(seqBytes);
@@ -569,10 +581,120 @@ final class McBridgeServer {
             }
         }
 
+        synchronized void sendVarPacket(int magic, byte[] body) {
+            if (!ensureConnected()) return;
+            try {
+                ByteBuffer pkt = ByteBuffer.allocate(4 + body.length).order(ByteOrder.LITTLE_ENDIAN)
+                        .putInt(magic).put(body);
+                out.write(pkt.array());
+                out.flush();
+            } catch (IOException e) {
+                close();
+            }
+        }
+
+        synchronized void sendTimedVarPacket(int magic, byte[] body) {
+            if (!ensureConnected()) return;
+            try {
+                long nanos = System.nanoTime();
+                ByteBuffer pkt = ByteBuffer.allocate(24 + body.length).order(ByteOrder.LITTLE_ENDIAN)
+                        .putInt(MAGIC_TIME).putLong(nanos).putLong(0L)
+                        .putInt(magic).put(body);
+                out.write(pkt.array());
+                out.flush();
+            } catch (IOException e) {
+                close();
+            }
+        }
+
         synchronized void close() {
             closeQuiet(sock);
             sock = null;
             out = null;
+        }
+    }
+
+    /** Reads iOS PCM audio from audio.sock, converts to PCM16, and streams MCAU packets to Minecraft OpenAL. */
+    private static final class BridgeAudioStream {
+        private static final int IDAU = 0x55414449;
+        private final Context ctx;
+        private final OutputStream out;
+        private final Object writeLock;
+        private volatile boolean active = true;
+        private volatile HostSocket sock;
+        private Thread thread;
+
+        BridgeAudioStream(Context ctx, OutputStream out, Object writeLock) {
+            this.ctx = ctx;
+            this.out = out;
+            this.writeLock = writeLock;
+        }
+
+        void start() {
+            thread = new Thread(this::run, "mc-bridge-audio");
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        void stop() {
+            active = false;
+            closeQuiet(sock);
+            if (thread != null) thread.interrupt();
+        }
+
+        private void run() {
+            byte[] hdr = new byte[16];
+            byte[] pktHdr = new byte[12];
+            ByteBuffer pktHdrBuf = ByteBuffer.wrap(pktHdr).order(ByteOrder.LITTLE_ENDIAN);
+            while (active && running && clientConnected) {
+                try (HostSocket hs = HostSocket.connect(AudioLink.socketPath(ctx))) {
+                    sock = hs;
+                    DataInputStream in = new DataInputStream(hs.getInputStream());
+                    in.readFully(hdr);
+                    ByteBuffer h = ByteBuffer.wrap(hdr).order(ByteOrder.LITTLE_ENDIAN);
+                    int magic = h.getInt(), rate = h.getInt(), ch = h.getInt(), bits = h.getInt();
+                    if (magic != IDAU || (bits != 16 && bits != 32) || ch < 1 || ch > 2 || rate < 8000) {
+                        throw new IOException("bad audio header");
+                    }
+                    int inFrame = ch * (bits / 8);
+                    int chunkFrames = Math.max(128, rate / 50); // ~20 ms
+                    byte[] raw = new byte[chunkFrames * inFrame];
+                    byte[] pcm16 = new byte[chunkFrames * ch * 2];
+                    while (active && running && clientConnected) {
+                        int n = in.read(raw);
+                        if (n <= 0) break;
+                        int usable = n - (n % inFrame);
+                        if (usable <= 0) continue;
+                        int outLen;
+                        if (bits == 16) {
+                            System.arraycopy(raw, 0, pcm16, 0, usable);
+                            outLen = usable;
+                        } else {
+                            int samples = usable / 4;
+                            ByteBuffer fb = ByteBuffer.wrap(raw, 0, usable).order(ByteOrder.LITTLE_ENDIAN);
+                            for (int i = 0; i < samples; i++) {
+                                float f = fb.getFloat();
+                                int s = Math.round(Math.max(-1f, Math.min(1f, f)) * 32767f);
+                                pcm16[i * 2] = (byte) (s & 0xFF);
+                                pcm16[i * 2 + 1] = (byte) ((s >> 8) & 0xFF);
+                            }
+                            outLen = samples * 2;
+                        }
+                        pktHdrBuf.clear();
+                        pktHdrBuf.putInt(MAGIC_AUDIO).putShort((short) rate).putShort((short) ch).putInt(outLen);
+                        synchronized (writeLock) {
+                            out.write(pktHdr, 0, 12);
+                            out.write(pcm16, 0, outLen);
+                            out.flush();
+                        }
+                    }
+                } catch (IOException e) {
+                    if (!active) break;
+                    try { Thread.sleep(400); } catch (InterruptedException ie) { break; }
+                } finally {
+                    sock = null;
+                }
+            }
         }
     }
 

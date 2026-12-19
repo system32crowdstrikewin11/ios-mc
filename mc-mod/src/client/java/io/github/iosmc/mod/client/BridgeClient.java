@@ -13,6 +13,7 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -42,9 +43,22 @@ public final class BridgeClient {
         }
     }
 
+    public static final class AudioChunk {
+        public final int sampleRate;
+        public final int channels;
+        public final byte[] pcm16;
+
+        AudioChunk(int sampleRate, int channels, byte[] pcm16) {
+            this.sampleRate = sampleRate;
+            this.channels = channels;
+            this.pcm16 = pcm16;
+        }
+    }
+
     private final IosMcConfig config;
     private final Object frameLock = new Object();
     private final LinkedBlockingQueue<byte[]> sendQueue = new LinkedBlockingQueue<>(128);
+    private final ConcurrentLinkedQueue<AudioChunk> audioQueue = new ConcurrentLinkedQueue<>();
 
     private volatile boolean running;
     private volatile boolean connected;
@@ -159,6 +173,24 @@ public final class BridgeClient {
     public void sendTouch(int finger, int phase, float x, float y) {
         if (!connected) return;
         enqueue(BridgeProtocol.encodeTouch(finger, phase, x, y));
+    }
+
+    public void setVirtualGamepadAttached(boolean attach) {
+        if (!connected) return;
+        enqueue(BridgeProtocol.encodeGamepadDevice(0, attach));
+    }
+
+    public void sendGamepadState(int buttons, float lx, float ly, float rx, float ry, float lt, float rt) {
+        if (!connected) return;
+        enqueue(BridgeProtocol.encodeGamepadState(0, buttons, lx, ly, rx, ry, lt, rt));
+    }
+
+    public AudioChunk pollAudioChunk() {
+        return audioQueue.poll();
+    }
+
+    public void clearAudioQueue() {
+        audioQueue.clear();
     }
 
     public void sendConsumerKey(int usage, boolean down) {
@@ -347,6 +379,21 @@ public final class BridgeClient {
                     pendingCamPacket = null;
                 }
                 LOG.info("iOS virtual camera mode -> {}", activeCameraMode);
+                continue;
+            }
+            if (magic == BridgeProtocol.MAGIC_AUDIO) {
+                in.readFully(hdr20, 4, 8);
+                ByteBuffer ab = ByteBuffer.wrap(hdr20, 4, 8).order(ByteOrder.LITTLE_ENDIAN);
+                int rate = ab.getShort() & 0xFFFF;
+                int ch = ab.getShort() & 0xFFFF;
+                int len = ab.getInt();
+                if (len <= 0 || len > 65536 || (ch != 1 && ch != 2) || rate < 8000) {
+                    throw new IOException("Invalid audio packet rate=" + rate + " ch=" + ch + " len=" + len);
+                }
+                byte[] pcm = new byte[len];
+                in.readFully(pcm);
+                while (audioQueue.size() >= 14) audioQueue.poll();
+                audioQueue.offer(new AudioChunk(rate, ch, pcm));
                 continue;
             }
             if (magic != BridgeProtocol.MAGIC_FRAME) {

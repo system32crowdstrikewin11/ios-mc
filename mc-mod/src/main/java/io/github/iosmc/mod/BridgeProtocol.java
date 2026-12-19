@@ -8,23 +8,26 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Little-endian wire protocol shared with companion/java/McBridgeServer.java and iDroid's
- * kernel/hostlink.h ('IDTC' / 'IDKY') and VolumeKeys.java (Consumer page HID usages).
+ * kernel/hostlink.h ('IDTC' / 'IDKY' / 'IDGD' / 'IDGP') and VolumeKeys.java.
  * Pure Java for unit testability.
  */
 public final class BridgeProtocol {
     public static final int PROTOCOL_VERSION = 1;
     public static final int DEFAULT_PORT = 27045;
 
-    public static final int MAGIC_HELLO     = 0x42434D49; // 'IMCB'
-    public static final int MAGIC_OK        = 0x4B4F434D; // 'MCOK'
-    public static final int MAGIC_CFG       = 0x4746434D; // 'MCFG'
-    public static final int MAGIC_FRAME     = 0x5246434D; // 'MCFR'
-    public static final int MAGIC_PING      = 0x4950434D; // 'MCPI'
-    public static final int MAGIC_PONG      = 0x4F50434D; // 'MCPO'
-    public static final int MAGIC_CAM_STATE = 0x5343434D; // 'MCCS' (Companion -> MC)
-    public static final int MAGIC_CAM_FRAME = 0x4643434D; // 'MCCF' (MC -> Companion)
-    public static final int MAGIC_TOUCH     = 0x43544449; // 'IDTC'
-    public static final int MAGIC_KEY       = 0x594B4449; // 'IDKY'
+    public static final int MAGIC_HELLO       = 0x42434D49; // 'IMCB'
+    public static final int MAGIC_OK          = 0x4B4F434D; // 'MCOK'
+    public static final int MAGIC_CFG         = 0x4746434D; // 'MCFG'
+    public static final int MAGIC_FRAME       = 0x5246434D; // 'MCFR'
+    public static final int MAGIC_PING        = 0x4950434D; // 'MCPI'
+    public static final int MAGIC_PONG        = 0x4F50434D; // 'MCPO'
+    public static final int MAGIC_AUDIO       = 0x5541434D; // 'MCAU' (Companion -> MC PCM16)
+    public static final int MAGIC_CAM_STATE   = 0x5343434D; // 'MCCS' (Companion -> MC)
+    public static final int MAGIC_CAM_FRAME   = 0x4643434D; // 'MCCF' (MC -> Companion)
+    public static final int MAGIC_TOUCH       = 0x43544449; // 'IDTC'
+    public static final int MAGIC_KEY         = 0x594B4449; // 'IDKY'
+    public static final int MAGIC_GAMEPAD_DEV = 0x44474449; // 'IDGD' (188 bytes total)
+    public static final int MAGIC_GAMEPAD     = 0x50474449; // 'IDGP' (32 bytes total)
 
     public static final int TOUCH_DOWN   = 0;
     public static final int TOUCH_MOVE   = 1;
@@ -37,6 +40,21 @@ public final class BridgeProtocol {
     public static final int USAGE_HOME        = 0x40;
     public static final int USAGE_VOLUME_UP   = 0xE9;
     public static final int USAGE_VOLUME_DOWN = 0xEA;
+
+    // Gamepad button bitmasks (hostlink.h 'IDGP')
+    public static final int GP_A      = 1 << 0;
+    public static final int GP_B      = 1 << 1;
+    public static final int GP_X      = 1 << 2;
+    public static final int GP_Y      = 1 << 3;
+    public static final int GP_LB     = 1 << 4;
+    public static final int GP_RB     = 1 << 5;
+    public static final int GP_L3     = 1 << 8;
+    public static final int GP_R3     = 1 << 9;
+    public static final int GP_UP     = 1 << 12;
+    public static final int GP_DOWN   = 1 << 13;
+    public static final int GP_LEFT   = 1 << 14;
+    public static final int GP_RIGHT  = 1 << 15;
+    public static final int GP_MENU   = 1 << 16;
 
     public static final int CFG_FLAG_AUDIO     = 1 << 0;
     public static final int CFG_FLAG_LANDSCAPE = 1 << 1;
@@ -59,6 +77,11 @@ public final class BridgeProtocol {
     public static float clamp01(float v) {
         if (Float.isNaN(v) || v < 0f) return 0f;
         return Math.min(1f, v);
+    }
+
+    public static float clampAxis(float v) {
+        if (Float.isNaN(v)) return 0f;
+        return Math.max(-1f, Math.min(1f, v));
     }
 
     public static byte[] encodeHello(String token) {
@@ -116,6 +139,39 @@ public final class BridgeProtocol {
                 .putInt(flags)
                 .putInt(nv12.length)
                 .put(nv12);
+        return buf.array();
+    }
+
+    /** 188-byte IDGD virtual controller attach/detach packet (hostlink.h DeviceInfo). */
+    public static byte[] encodeGamepadDevice(int slot, boolean attach) {
+        ByteBuffer buf = ByteBuffer.allocate(188).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(MAGIC_GAMEPAD_DEV).putInt(slot & 0xFF);
+        if (attach) {
+            buf.putInt(0x045E).putInt(0x02FD).putInt(1); // Xbox Wireless Controller, flags=present
+            byte[] uuid = "iosmc-virtual-gamepad-0".getBytes(StandardCharsets.UTF_8);
+            byte[] name = "Xbox Wireless Controller".getBytes(StandardCharsets.UTF_8);
+            byte[] u40 = new byte[40];
+            byte[] n128 = new byte[128];
+            System.arraycopy(uuid, 0, u40, 0, Math.min(uuid.length, 39));
+            System.arraycopy(name, 0, n128, 0, Math.min(name.length, 127));
+            buf.put(u40).put(n128);
+        } else {
+            buf.put(new byte[180]);
+        }
+        return buf.array();
+    }
+
+    /** 32-byte IDGP virtual controller state packet. */
+    public static byte[] encodeGamepadState(int slot, int buttons, float lx, float ly, float rx, float ry, float lt, float rt) {
+        ByteBuffer buf = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(MAGIC_GAMEPAD)
+                .putInt(((slot & 0xFF) << 24) | (buttons & 0x00FFFFFF))
+                .putFloat(clampAxis(lx))
+                .putFloat(clampAxis(ly))
+                .putFloat(clampAxis(rx))
+                .putFloat(clampAxis(ry))
+                .putFloat(clamp01(lt))
+                .putFloat(clamp01(rt));
         return buf.array();
     }
 

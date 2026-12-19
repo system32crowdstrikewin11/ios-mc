@@ -7,7 +7,6 @@ import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.Framebuffer;
 import net.minecraft.client.gl.SimpleFramebuffer;
-import net.minecraft.client.option.Perspective;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 
@@ -17,15 +16,20 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Captures the unobstructed 3D Minecraft world at WorldRenderEvents.END (prior to first-person
- * hand, HUD, and fullscreen iPhone overlay rendering) whenever iOS opens its Camera app, converts
- * the cropped frame to 640x480 NV12 on a background thread, and streams it to Companion's
- * CameraLink over the loopback bridge. Automatically toggles THIRD_PERSON_FRONT for selfie mode.
+ * Captures the unobstructed 3D Minecraft world at WorldRenderEvents.END whenever iOS opens Camera.
+ * - Back camera (mode 5/6): blits the normal first-person world right before hand/HUD/GUI render.
+ * - Front selfie camera (mode 7): driven by GameRendererMixin + CameraMixin as a throttled ~10 fps
+ *   offscreen THIRD_PERSON_FRONT pass pulled in to arm's length (1.55 blocks), so the player's own
+ *   perspective never flips to 3rd-person.
  */
 public final class McVirtualCamera {
     private static final int SENSOR_W = BridgeProtocol.VCAM_WIDTH;   // 640
     private static final int SENSOR_H = BridgeProtocol.VCAM_HEIGHT;  // 480
-    private static final long FRAME_INTERVAL_NS = 80_000_000L;       // ~12.5 fps
+    private static final long BACK_INTERVAL_NS = 80_000_000L;        // ~12.5 fps
+    private static final long SELFIE_INTERVAL_NS = 100_000_000L;     // ~10 fps
+
+    private static volatile McVirtualCamera instance;
+    private static volatile boolean selfiePassActive;
 
     private final BridgeClient bridge;
     private final IosMcConfig config;
@@ -43,33 +47,31 @@ public final class McVirtualCamera {
     private final byte[] nv12Out = new byte[BridgeProtocol.VCAM_NV12_LEN];
 
     private long lastCaptureNs;
-    private boolean selfieActive;
-    private Perspective savedPerspective;
 
     public McVirtualCamera(BridgeClient bridge, IosMcConfig config) {
         this.bridge = bridge;
         this.config = config;
+        instance = this;
     }
 
     public void register() {
         WorldRenderEvents.END.register(context -> onWorldRenderEnd());
     }
 
-    public void tickPerspective(MinecraftClient client) {
-        if (client.player == null || client.options == null) return;
-        int mode = config.mcCamera ? bridge.activeCameraMode() : BridgeProtocol.CAM_MODE_OFF;
-        boolean wantSelfie = (mode == BridgeProtocol.CAM_MODE_FRONT);
-        if (wantSelfie && !selfieActive) {
-            savedPerspective = client.options.getPerspective();
-            client.options.setPerspective(Perspective.THIRD_PERSON_FRONT);
-            selfieActive = true;
-        } else if (!wantSelfie && selfieActive) {
-            selfieActive = false;
-            if (savedPerspective != null) {
-                client.options.setPerspective(savedPerspective);
-                savedPerspective = null;
-            }
-        }
+    public static boolean isSelfiePass() {
+        return selfiePassActive;
+    }
+
+    public static void setSelfiePass(boolean active) {
+        selfiePassActive = active;
+    }
+
+    public static boolean shouldRunSelfiePass() {
+        McVirtualCamera inst = instance;
+        if (inst == null || selfiePassActive || !inst.config.mcCamera) return false;
+        if (inst.bridge.activeCameraMode() != BridgeProtocol.CAM_MODE_FRONT) return false;
+        if (inst.encoding.get()) return false;
+        return (System.nanoTime() - inst.lastCaptureNs) >= SELFIE_INTERVAL_NS;
     }
 
     private void onWorldRenderEnd() {
@@ -77,8 +79,14 @@ public final class McVirtualCamera {
         int mode = bridge.activeCameraMode();
         if (mode == BridgeProtocol.CAM_MODE_OFF) return;
 
-        long now = System.nanoTime();
-        if (now - lastCaptureNs < FRAME_INTERVAL_NS) return;
+        // During front-camera mode, only capture inside the offscreen selfie pass (never the player's normal pass).
+        if (mode == BridgeProtocol.CAM_MODE_FRONT) {
+            if (!selfiePassActive) return;
+        } else {
+            if (selfiePassActive) return;
+            if ((System.nanoTime() - lastCaptureNs) < BACK_INTERVAL_NS) return;
+        }
+
         if (!encoding.compareAndSet(false, true)) return;
 
         MinecraftClient client = MinecraftClient.getInstance();
@@ -89,8 +97,8 @@ public final class McVirtualCamera {
         }
 
         final boolean land = config.landscape;
-        final int dstW = land ? SENSOR_W : SENSOR_H; // 640 (land) or 480 (port)
-        final int dstH = land ? SENSOR_H : SENSOR_W; // 480 (land) or 640 (port)
+        final int dstW = land ? SENSOR_W : SENSOR_H;
+        final int dstH = land ? SENSOR_H : SENSOR_W;
 
         int srcW = mainFbo.textureWidth;
         int srcH = mainFbo.textureHeight;
@@ -126,8 +134,9 @@ public final class McVirtualCamera {
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, prevDraw);
         }
 
-        lastCaptureNs = now;
-        final int camFlags = (mode == BridgeProtocol.CAM_MODE_FRONT ? 1 : 0) | (land ? 2 : 0);
+        lastCaptureNs = System.nanoTime();
+        final boolean isFront = (mode == BridgeProtocol.CAM_MODE_FRONT);
+        final int camFlags = (isFront ? 1 : 0) | (land ? 2 : 0);
         encoder.execute(() -> {
             try {
                 if (land) {
@@ -155,14 +164,9 @@ public final class McVirtualCamera {
         return portraitFbo;
     }
 
-    /**
-     * Converts a 480x640 bottom-up OpenGL RGBA portrait crop into a 640x480 Landscape-Left
-     * sensor NV12 buffer (rotated 90 deg CCW so iOS's 90 deg CW portrait sensor rotation
-     * displays Minecraft right-side-up).
-     */
     private static void rgbaPortraitToSensorNv12(byte[] rgba, byte[] nv12) {
-        final int w = SENSOR_W;   // 640 (portrait height)
-        final int h = SENSOR_H;   // 480 (portrait width)
+        final int w = SENSOR_W;
+        final int h = SENSOR_H;
         final int uvBase = w * h;
         for (int ry = 0; ry < h; ry++) {
             final int glX = (h - 1) - ry;
@@ -189,10 +193,6 @@ public final class McVirtualCamera {
         }
     }
 
-    /**
-     * Converts a 640x480 bottom-up OpenGL RGBA landscape crop directly into an unrotated
-     * 640x480 Landscape-Left sensor NV12 buffer.
-     */
     private static void rgbaLandscapeToNv12(byte[] rgba, byte[] nv12) {
         final int w = SENSOR_W;
         final int h = SENSOR_H;

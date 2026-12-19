@@ -9,6 +9,9 @@
   ],
   "license": "GPL-3.0-or-later",
   "environment": "*",
+  "mixins": [
+    "iosmc.mixins.json"
+  ],
   "entrypoints": {
     "main": [
       "io.github.iosmc.mod.IosMcMod"

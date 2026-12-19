@@ -6,6 +6,9 @@ import io.github.iosmc.mod.IosMcMod;
 import io.github.iosmc.mod.IosPhoneColor;
 import io.github.iosmc.mod.client.texture.IosScreenTexture;
 import net.fabricmc.fabric.api.client.rendering.v1.BuiltinItemRendererRegistry;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.network.AbstractClientPlayerEntity;
+import net.minecraft.client.util.SkinTextures;
 import net.minecraft.client.render.LightmapTextureManager;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
@@ -172,7 +175,85 @@ public final class IosPhoneItemRenderer implements BuiltinItemRendererRegistry.D
         scr.vertex(e, -sx, sy, sz).color(255, 255, 255, 255).texture(0f, 0f)
                 .overlay(overlay).light(fullBright).normal(e, 0f, 0f, 1f);
 
+        // 7. Visible non-clipping first-person player arm gripping the phone from behind/below
+        if (mode == ModelTransformationMode.FIRST_PERSON_RIGHT_HAND
+                || mode == ModelTransformationMode.FIRST_PERSON_LEFT_HAND) {
+            renderFirstPersonHand(mode == ModelTransformationMode.FIRST_PERSON_RIGHT_HAND,
+                    matrices, vertexConsumers, light, overlay);
+        }
+
         matrices.pop();
+    }
+
+    private void renderFirstPersonHand(boolean rightHand, MatrixStack matrices,
+                                       VertexConsumerProvider vertexConsumers, int light, int overlay) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        AbstractClientPlayerEntity player = mc.player;
+        if (player == null) return;
+        SkinTextures skin = player.getSkinTextures();
+        boolean slim = skin.model() == SkinTextures.Model.SLIM;
+        VertexConsumer armBuf = vertexConsumers.getBuffer(RenderLayer.getEntityTranslucent(skin.texture()));
+
+        matrices.push();
+        float side = rightHand ? 1f : -1f;
+        if (!config.landscape) {
+            // Portrait: hand grips lower-outer back corner strictly behind -hz (-0.027)
+            matrices.translate(side * 0.21f, -0.42f, -0.095f);
+            matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(side * -22f));
+            matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-32f));
+        } else {
+            // Landscape (already rotated 90 deg CCW): grip bottom-right outer edge behind rear glass
+            matrices.translate(-0.26f, side * -0.44f, -0.095f);
+            matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(-78f));
+            matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-28f));
+        }
+
+        float armW = slim ? 0.105f : 0.135f;
+        float armD = 0.135f;
+        float armLen = 0.44f;
+        // Standard 64x64 player skin right-arm UV region (u=40..56, v=16..32)
+        drawTexturedBox(armBuf, matrices.peek(),
+                -armW * 0.5f, armW * 0.5f,
+                -armLen * 0.65f, armLen * 0.35f,
+                -armD * 0.5f, armD * 0.5f,
+                44f / 64f, 20f / 64f, (slim ? 47f : 48f) / 64f, 32f / 64f,
+                light, overlay);
+        matrices.pop();
+    }
+
+    private static void drawTexturedBox(VertexConsumer vc, MatrixStack.Entry e,
+                                        float x0, float x1, float y0, float y1, float z0, float z1,
+                                        float u0, float v0, float u1, float v1, int light, int overlay) {
+        // Front (+Z)
+        vc.vertex(e, x0, y0, z1).color(255, 255, 255, 255).texture(u0, v1).overlay(overlay).light(light).normal(e, 0, 0, 1);
+        vc.vertex(e, x1, y0, z1).color(255, 255, 255, 255).texture(u1, v1).overlay(overlay).light(light).normal(e, 0, 0, 1);
+        vc.vertex(e, x1, y1, z1).color(255, 255, 255, 255).texture(u1, v0).overlay(overlay).light(light).normal(e, 0, 0, 1);
+        vc.vertex(e, x0, y1, z1).color(255, 255, 255, 255).texture(u0, v0).overlay(overlay).light(light).normal(e, 0, 0, 1);
+        // Back (-Z)
+        vc.vertex(e, x1, y0, z0).color(255, 255, 255, 255).texture(u0, v1).overlay(overlay).light(light).normal(e, 0, 0, -1);
+        vc.vertex(e, x0, y0, z0).color(255, 255, 255, 255).texture(u1, v1).overlay(overlay).light(light).normal(e, 0, 0, -1);
+        vc.vertex(e, x0, y1, z0).color(255, 255, 255, 255).texture(u1, v0).overlay(overlay).light(light).normal(e, 0, 0, -1);
+        vc.vertex(e, x1, y1, z0).color(255, 255, 255, 255).texture(u0, v0).overlay(overlay).light(light).normal(e, 0, 0, -1);
+        // Left (-X)
+        vc.vertex(e, x0, y0, z0).color(255, 255, 255, 255).texture(u0, v1).overlay(overlay).light(light).normal(e, -1, 0, 0);
+        vc.vertex(e, x0, y0, z1).color(255, 255, 255, 255).texture(u1, v1).overlay(overlay).light(light).normal(e, -1, 0, 0);
+        vc.vertex(e, x0, y1, z1).color(255, 255, 255, 255).texture(u1, v0).overlay(overlay).light(light).normal(e, -1, 0, 0);
+        vc.vertex(e, x0, y1, z0).color(255, 255, 255, 255).texture(u0, v0).overlay(overlay).light(light).normal(e, -1, 0, 0);
+        // Right (+X)
+        vc.vertex(e, x1, y0, z1).color(255, 255, 255, 255).texture(u0, v1).overlay(overlay).light(light).normal(e, 1, 0, 0);
+        vc.vertex(e, x1, y0, z0).color(255, 255, 255, 255).texture(u1, v1).overlay(overlay).light(light).normal(e, 1, 0, 0);
+        vc.vertex(e, x1, y1, z0).color(255, 255, 255, 255).texture(u1, v0).overlay(overlay).light(light).normal(e, 1, 0, 0);
+        vc.vertex(e, x1, y1, z1).color(255, 255, 255, 255).texture(u0, v0).overlay(overlay).light(light).normal(e, 1, 0, 0);
+        // Top (+Y)
+        vc.vertex(e, x0, y1, z1).color(255, 255, 255, 255).texture(u0, v0).overlay(overlay).light(light).normal(e, 0, 1, 0);
+        vc.vertex(e, x1, y1, z1).color(255, 255, 255, 255).texture(u1, v0).overlay(overlay).light(light).normal(e, 0, 1, 0);
+        vc.vertex(e, x1, y1, z0).color(255, 255, 255, 255).texture(u1, v1).overlay(overlay).light(light).normal(e, 0, 1, 0);
+        vc.vertex(e, x0, y1, z0).color(255, 255, 255, 255).texture(u0, v1).overlay(overlay).light(light).normal(e, 0, 1, 0);
+        // Bottom (-Y)
+        vc.vertex(e, x0, y0, z0).color(255, 255, 255, 255).texture(u0, v0).overlay(overlay).light(light).normal(e, 0, -1, 0);
+        vc.vertex(e, x1, y0, z0).color(255, 255, 255, 255).texture(u1, v0).overlay(overlay).light(light).normal(e, 0, -1, 0);
+        vc.vertex(e, x1, y0, z1).color(255, 255, 255, 255).texture(u1, v1).overlay(overlay).light(light).normal(e, 0, -1, 0);
+        vc.vertex(e, x0, y0, z1).color(255, 255, 255, 255).texture(u0, v1).overlay(overlay).light(light).normal(e, 0, -1, 0);
     }
 
     private static void drawCameraLens(VertexConsumer vc, MatrixStack.Entry e,

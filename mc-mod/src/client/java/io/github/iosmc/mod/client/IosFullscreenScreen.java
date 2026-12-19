@@ -40,6 +40,14 @@ public final class IosFullscreenScreen extends Screen {
     private ButtonWidget colorBtn;
     private ButtonWidget audioBtn;
     private ButtonWidget rotateBtn;
+    private ButtonWidget padBtn;
+
+    // Virtual Gamepad Play Mode for Minecraft Bedrock inside iOS
+    private boolean padMode;
+    private int gpButtons;
+    private float gpRx, gpRy, gpLt, gpRt;
+    private double lastDragX, lastDragY;
+    private boolean lookDragging;
 
     public IosFullscreenScreen(BridgeClient bridge, IosScreenTexture texture, IosMcConfig config) {
         super(Text.literal("iOS-MC Fullscreen"));
@@ -109,7 +117,11 @@ public final class IosFullscreenScreen extends Screen {
 
         // Left-side compact quick settings below status readout
         int leftX = 8;
-        int ly = Math.max(76, this.height - (gap * 5) - 6);
+        int ly = Math.max(72, this.height - (gap * 6) - 6);
+        padBtn = addDrawableChild(ButtonWidget.builder(
+                Text.literal(padMode ? "Play: Pad ON" : "Play: Touch"), b -> togglePadMode())
+                .dimensions(leftX, ly, btnW, btnH).build());
+        ly += gap;
         colorBtn = addDrawableChild(ButtonWidget.builder(
                 Text.literal("Finish: " + config.resolvedColor().displayName), b -> {
                     IosPhoneColor next = config.resolvedColor().next();
@@ -150,6 +162,27 @@ public final class IosFullscreenScreen extends Screen {
         config.landscape = !config.landscape;
         config.save();
         this.clearAndInit();
+    }
+
+    private void togglePadMode() {
+        padMode = !padMode;
+        gpButtons = 0;
+        gpRx = gpRy = gpLt = gpRt = 0f;
+        lookDragging = false;
+        bridge.setVirtualGamepadAttached(padMode);
+        if (padMode) {
+            bridge.sendGamepadState(0, 0f, 0f, 0f, 0f, 0f, 0f);
+        }
+        if (padBtn != null) {
+            padBtn.setMessage(Text.literal(padMode ? "Play: Pad ON" : "Play: Touch"));
+        }
+    }
+
+    private void pushGamepadState() {
+        if (!padMode) return;
+        float lx = (holdRight ? 1f : 0f) - (holdLeft ? 1f : 0f);
+        float ly = (holdUp ? 1f : 0f) - (holdDown ? 1f : 0f);
+        bridge.sendGamepadState(gpButtons, lx, ly, gpRx, gpRy, gpLt, gpRt);
     }
 
     @Override
@@ -309,6 +342,21 @@ public final class IosFullscreenScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (padMode && insideScreen(mouseX, mouseY)) {
+            if (button == 0) {
+                gpRt = 1f;
+                lookDragging = true;
+                lastDragX = mouseX;
+                lastDragY = mouseY;
+                pushGamepadState();
+                return true;
+            }
+            if (button == 1) {
+                gpLt = 1f;
+                pushGamepadState();
+                return true;
+            }
+        }
         if (button == 0 && insideScreen(mouseX, mouseY)) {
             virtualCursorActive = false;
             pointerDown = true;
@@ -322,6 +370,16 @@ public final class IosFullscreenScreen extends Screen {
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+        if (padMode && lookDragging && button == 0) {
+            float dx = (float) (mouseX - lastDragX);
+            float dy = (float) (mouseY - lastDragY);
+            lastDragX = mouseX;
+            lastDragY = mouseY;
+            gpRx = BridgeProtocol.clampAxis(dx * 0.08f);
+            gpRy = BridgeProtocol.clampAxis(-dy * 0.08f);
+            pushGamepadState();
+            return true;
+        }
         if (pointerDown && button == 0) {
             lastVisualX = normX(mouseX);
             lastVisualY = normY(mouseY);
@@ -333,6 +391,21 @@ public final class IosFullscreenScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (padMode) {
+            if (button == 0) {
+                gpRt = 0f;
+                lookDragging = false;
+                gpRx = 0f;
+                gpRy = 0f;
+                pushGamepadState();
+                return true;
+            }
+            if (button == 1) {
+                gpLt = 0f;
+                pushGamepadState();
+                return true;
+            }
+        }
         if (pointerDown && button == 0) {
             pointerDown = false;
             lastVisualX = normX(mouseX);
@@ -345,6 +418,14 @@ public final class IosFullscreenScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+        if (padMode && Math.abs(verticalAmount) > 0.01) {
+            int btn = verticalAmount > 0 ? BridgeProtocol.GP_LB : BridgeProtocol.GP_RB;
+            gpButtons |= btn;
+            pushGamepadState();
+            gpButtons &= ~btn;
+            pushGamepadState();
+            return true;
+        }
         if (insideScreen(mouseX, mouseY) && Math.abs(verticalAmount) > 0.01) {
             float vx = normX(mouseX);
             float vy = normY(mouseY);
@@ -357,6 +438,25 @@ public final class IosFullscreenScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == GLFW.GLFW_KEY_P) {
+            togglePadMode();
+            return true;
+        }
+        if (padMode) {
+            if (keyCode == GLFW.GLFW_KEY_W) { holdUp = true; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_S) { holdDown = true; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_A) { holdLeft = true; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_D) { holdRight = true; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_UP) { gpRy = 0.75f; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_DOWN) { gpRy = -0.75f; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_LEFT) { gpRx = -0.75f; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_RIGHT) { gpRx = 0.75f; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_SPACE) { gpButtons |= BridgeProtocol.GP_A; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_LEFT_SHIFT || keyCode == GLFW.GLFW_KEY_RIGHT_SHIFT) { gpButtons |= BridgeProtocol.GP_B; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_E) { gpButtons |= BridgeProtocol.GP_Y; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_Q) { gpButtons |= BridgeProtocol.GP_X; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_M) { gpButtons |= BridgeProtocol.GP_MENU; pushGamepadState(); return true; }
+        }
         if (keyCode == GLFW.GLFW_KEY_LEFT_SHIFT || keyCode == GLFW.GLFW_KEY_RIGHT_SHIFT) {
             holdSlow = true;
             return true;
@@ -410,6 +510,19 @@ public final class IosFullscreenScreen extends Screen {
 
     @Override
     public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
+        if (padMode) {
+            if (keyCode == GLFW.GLFW_KEY_W) { holdUp = false; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_S) { holdDown = false; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_A) { holdLeft = false; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_D) { holdRight = false; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_UP || keyCode == GLFW.GLFW_KEY_DOWN) { gpRy = 0f; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_LEFT || keyCode == GLFW.GLFW_KEY_RIGHT) { gpRx = 0f; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_SPACE) { gpButtons &= ~BridgeProtocol.GP_A; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_LEFT_SHIFT || keyCode == GLFW.GLFW_KEY_RIGHT_SHIFT) { gpButtons &= ~BridgeProtocol.GP_B; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_E) { gpButtons &= ~BridgeProtocol.GP_Y; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_Q) { gpButtons &= ~BridgeProtocol.GP_X; pushGamepadState(); return true; }
+            if (keyCode == GLFW.GLFW_KEY_M) { gpButtons &= ~BridgeProtocol.GP_MENU; pushGamepadState(); return true; }
+        }
         if (keyCode == GLFW.GLFW_KEY_LEFT_SHIFT || keyCode == GLFW.GLFW_KEY_RIGHT_SHIFT) {
             holdSlow = false;
             return true;
@@ -440,6 +553,11 @@ public final class IosFullscreenScreen extends Screen {
 
     @Override
     public void removed() {
+        if (padMode) {
+            padMode = false;
+            bridge.sendGamepadState(0, 0f, 0f, 0f, 0f, 0f, 0f);
+            bridge.setVirtualGamepadAttached(false);
+        }
         holdUp = holdDown = holdLeft = holdRight = holdSlow = false;
         if (pointerDown) {
             pointerDown = false;

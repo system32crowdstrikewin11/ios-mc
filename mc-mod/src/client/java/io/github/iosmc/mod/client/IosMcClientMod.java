@@ -25,6 +25,7 @@ public final class IosMcClientMod implements ClientModInitializer {
     private static BridgeClient bridge;
     private static IosScreenTexture screenTexture;
     private static McVirtualCamera virtualCamera;
+    private static IosAudioPlayer audioPlayer;
 
     private static KeyBinding openFullscreenKey;
     private static KeyBinding homeKey;
@@ -36,6 +37,7 @@ public final class IosMcClientMod implements ClientModInitializer {
         screenTexture = new IosScreenTexture();
         virtualCamera = new McVirtualCamera(bridge, config);
         virtualCamera.register();
+        audioPlayer = new IosAudioPlayer();
 
         IosPhoneItem.clientOpenScreenHook = IosMcClientMod::openFullscreen;
         BuiltinItemRendererRegistry.INSTANCE.register(
@@ -66,7 +68,7 @@ public final class IosMcClientMod implements ClientModInitializer {
             } else {
                 bridge.requestStream(0, 0, 0, false, config.landscape, config.mcCamera);
             }
-            virtualCamera.tickPerspective(client);
+            audioPlayer.tick(bridge, config.bridgeAudio);
 
             BridgeClient.FrameSnapshot snap = bridge.pollNewFrame();
             if (snap != null) {
