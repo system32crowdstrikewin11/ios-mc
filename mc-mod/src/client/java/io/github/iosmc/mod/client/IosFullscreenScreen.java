@@ -99,8 +99,14 @@ public final class IosFullscreenScreen extends Screen {
     }
 
     @Override
-    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+    public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
+        // Override 1.21.1's default Menu Background Blur so the live iOS texture stays sharp.
         context.fill(0, 0, this.width, this.height, 0xB8000000);
+    }
+
+    @Override
+    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+        super.render(context, mouseX, mouseY, delta);
 
         // Phone bezel around screen
         int pad = 5;
@@ -133,8 +139,6 @@ public final class IosFullscreenScreen extends Screen {
         context.drawTextWithShadow(textRenderer, Text.literal("WASD: Cursor · Space: Tap"), leftX, ty, 0xFF9CA3AF);
         ty += 10;
         context.drawTextWithShadow(textRenderer, Text.literal("H: Home · Esc: Close"), leftX, ty, 0xFF9CA3AF);
-
-        super.render(context, mouseX, mouseY, delta);
     }
 
     private boolean insideScreen(double mx, double my) {
