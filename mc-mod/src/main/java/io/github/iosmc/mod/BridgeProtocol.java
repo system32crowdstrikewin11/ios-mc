@@ -8,7 +8,8 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Little-endian wire protocol shared with companion/java/McBridgeServer.java and iDroid's
- * kernel/hostlink.h ('IDTC' / 'IDKY'). Pure Java for unit testability.
+ * kernel/hostlink.h ('IDTC' / 'IDKY') and VolumeKeys.java (Consumer page HID usages).
+ * Pure Java for unit testability.
  */
 public final class BridgeProtocol {
     public static final int PROTOCOL_VERSION = 1;
@@ -28,11 +29,16 @@ public final class BridgeProtocol {
     public static final int TOUCH_UP     = 2;
     public static final int TOUCH_CANCEL = 3;
 
-    public static final int PAGE_CONSUMER = 0x0C;
-    public static final int USAGE_POWER   = 0x30;
-    public static final int USAGE_HOME    = 0x40;
+    // HID Consumer Page (0x0C) usages verified against iDroid VolumeKeys.java:9
+    public static final int PAGE_CONSUMER     = 0x0C;
+    public static final int USAGE_POWER       = 0x30;
+    public static final int USAGE_HOME        = 0x40;
+    public static final int USAGE_VOLUME_UP   = 0xE9;
+    public static final int USAGE_VOLUME_DOWN = 0xEA;
 
-    public static final int FRAME_FLAG_GPU    = 1 << 0;
+    public static final int CFG_FLAG_AUDIO = 1 << 0;
+
+    public static final int FRAME_FLAG_GPU     = 1 << 0;
     public static final int FRAME_FLAG_UPRIGHT = 1 << 1;
 
     private BridgeProtocol() {}

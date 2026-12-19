@@ -18,10 +18,13 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Asynchronous token-authenticated loopback TCP client for iOS-MC Companion.
- * Holds double-buffered RGBA8888 frames for zero-allocation consumption on the render thread.
+ * Holds double-buffered RGBA8888 frames for zero-allocation consumption on the render thread,
+ * plus periodic keepalive ping/pong so stalled connections recover automatically.
  */
 public final class BridgeClient {
     private static final Logger LOG = LoggerFactory.getLogger("iosmc");
+    private static final int READ_WATCHDOG_MS = 10_000;
+    private static final long PING_INTERVAL_NS = 3_000_000_000L;
 
     public static final class FrameSnapshot {
         public final int width;
@@ -47,9 +50,14 @@ public final class BridgeClient {
     private volatile boolean connected;
     private volatile String status = "Idle (set token via /iosmc paste)";
     private volatile int nativeW, nativeH;
-    private volatile int wantW, wantH, wantFps;
+    private volatile int wantW, wantH, wantFps, wantFlags;
     private volatile long rxFrames;
     private volatile int rxFps;
+    private volatile int rttMs = -1;
+    private volatile int reconnectCount;
+
+    private volatile int lastPingSeq;
+    private volatile long lastPingSentNs;
 
     private Socket activeSocket;
     private Thread netThread;
@@ -115,13 +123,23 @@ public final class BridgeClient {
         return rxFps;
     }
 
-    public void requestStream(int w, int h, int fps) {
-        if (w == wantW && h == wantH && fps == wantFps) return;
+    public int rttMs() {
+        return rttMs;
+    }
+
+    public int reconnectCount() {
+        return reconnectCount;
+    }
+
+    public void requestStream(int w, int h, int fps, boolean audio) {
+        int flags = audio ? BridgeProtocol.CFG_FLAG_AUDIO : 0;
+        if (w == wantW && h == wantH && fps == wantFps && flags == wantFlags) return;
         wantW = w;
         wantH = h;
         wantFps = fps;
+        wantFlags = flags;
         if (connected) {
-            enqueue(BridgeProtocol.encodeConfig(w, h, fps, 0));
+            enqueue(BridgeProtocol.encodeConfig(w, h, fps, flags));
         }
     }
 
@@ -143,6 +161,16 @@ public final class BridgeClient {
     public void tapPower() {
         sendConsumerKey(BridgeProtocol.USAGE_POWER, true);
         sendConsumerKey(BridgeProtocol.USAGE_POWER, false);
+    }
+
+    public void tapVolumeUp() {
+        sendConsumerKey(BridgeProtocol.USAGE_VOLUME_UP, true);
+        sendConsumerKey(BridgeProtocol.USAGE_VOLUME_UP, false);
+    }
+
+    public void tapVolumeDown() {
+        sendConsumerKey(BridgeProtocol.USAGE_VOLUME_DOWN, true);
+        sendConsumerKey(BridgeProtocol.USAGE_VOLUME_DOWN, false);
     }
 
     /** Synthetic swipe gesture on finger 0 (runs asynchronously on a lightweight helper thread). */
@@ -182,7 +210,8 @@ public final class BridgeClient {
     }
 
     private void loop() {
-        int backoffMs = 1000;
+        int backoffMs = 800;
+        boolean everConnected = false;
         while (running) {
             String tok = config.token == null ? "" : config.token.trim();
             if (tok.isEmpty()) {
@@ -215,12 +244,14 @@ public final class BridgeClient {
                 }
                 nativeW = ab.getShort() & 0xFFFF;
                 nativeH = ab.getShort() & 0xFFFF;
-                s.setSoTimeout(0);
+                s.setSoTimeout(READ_WATCHDOG_MS);
 
                 sendQueue.clear();
-                sendQueue.offer(BridgeProtocol.encodeConfig(wantW, wantH, wantFps, 0));
+                sendQueue.offer(BridgeProtocol.encodeConfig(wantW, wantH, wantFps, wantFlags));
                 connected = true;
-                backoffMs = 1000;
+                if (everConnected) reconnectCount++;
+                everConnected = true;
+                backoffMs = 800;
                 status = "Connected (metal2vulkan)";
                 LOG.info("Connected to iOS-MC Companion (native {}x{})", nativeW, nativeH);
 
@@ -231,10 +262,11 @@ public final class BridgeClient {
 
                 readLoop(in);
             } catch (IOException e) {
-                status = "Disconnected: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                status = "Reconnecting: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             } finally {
                 connected = false;
                 rxFps = 0;
+                rttMs = -1;
                 activeSocket = null;
                 if (s != null) {
                     try { s.close(); } catch (IOException ignored) {}
@@ -242,17 +274,28 @@ public final class BridgeClient {
                 if (writer != null) writer.interrupt();
             }
             sleepQuiet(backoffMs);
-            backoffMs = Math.min(4000, backoffMs + 500);
+            backoffMs = Math.min(4000, backoffMs + 400);
         }
     }
 
     private void writerLoop(Socket s, OutputStream out) {
+        long nextPingNs = System.nanoTime() + PING_INTERVAL_NS;
+        int pingSeq = 1;
         try {
             while (running && connected && !s.isClosed()) {
                 byte[] pkt = sendQueue.poll(500, TimeUnit.MILLISECONDS);
-                if (pkt == null) continue;
-                out.write(pkt);
-                out.flush();
+                if (pkt != null) {
+                    out.write(pkt);
+                    out.flush();
+                }
+                long now = System.nanoTime();
+                if (now >= nextPingNs) {
+                    lastPingSeq = pingSeq;
+                    lastPingSentNs = now;
+                    out.write(BridgeProtocol.encodePing(pingSeq++));
+                    out.flush();
+                    nextPingNs = now + PING_INTERVAL_NS;
+                }
             }
         } catch (IOException | InterruptedException ignored) {
             try { s.close(); } catch (IOException ignored2) {}
@@ -268,6 +311,11 @@ public final class BridgeClient {
             int magic = ByteBuffer.wrap(hdr20, 0, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
             if (magic == BridgeProtocol.MAGIC_PONG) {
                 in.readFully(hdr20, 4, 4);
+                int seq = ByteBuffer.wrap(hdr20, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+                if (seq == lastPingSeq && lastPingSentNs > 0L) {
+                    long dtMs = Math.max(0L, (System.nanoTime() - lastPingSentNs) / 1_000_000L);
+                    rttMs = (int) Math.min(9999L, dtMs);
+                }
                 continue;
             }
             if (magic != BridgeProtocol.MAGIC_FRAME) {

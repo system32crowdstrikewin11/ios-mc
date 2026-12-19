@@ -2,8 +2,10 @@
 
 package io.github.iosmc.mod.client;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import io.github.iosmc.mod.IosMcMod;
+import io.github.iosmc.mod.IosPhoneColor;
 import io.github.iosmc.mod.IosPhoneItem;
 import io.github.iosmc.mod.client.texture.IosScreenTexture;
 import net.fabricmc.api.ClientModInitializer;
@@ -33,7 +35,8 @@ public final class IosMcClientMod implements ClientModInitializer {
         screenTexture = new IosScreenTexture();
 
         IosPhoneItem.clientOpenScreenHook = IosMcClientMod::openFullscreen;
-        BuiltinItemRendererRegistry.INSTANCE.register(IosMcMod.IPHONE_ITEM, new IosPhoneItemRenderer(screenTexture));
+        BuiltinItemRendererRegistry.INSTANCE.register(
+                IosMcMod.IPHONE_ITEM, new IosPhoneItemRenderer(screenTexture, config));
 
         openFullscreenKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.iosmc.fullscreen", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_I, "key.categories.iosmc"));
@@ -54,11 +57,11 @@ public final class IosMcClientMod implements ClientModInitializer {
             boolean fullscreen = client.currentScreen instanceof IosFullscreenScreen;
             boolean handheld = !fullscreen && holdingPhone(client);
             if (fullscreen) {
-                bridge.requestStream(config.fullscreenWidth, config.fullscreenHeight, config.fullscreenFps);
+                bridge.requestStream(config.fullscreenWidth, config.fullscreenHeight, config.fullscreenFps, config.bridgeAudio);
             } else if (handheld) {
-                bridge.requestStream(config.handheldWidth, config.handheldHeight, config.handheldFps);
+                bridge.requestStream(config.handheldWidth, config.handheldHeight, config.handheldFps, config.bridgeAudio);
             } else {
-                bridge.requestStream(0, 0, 0);
+                bridge.requestStream(0, 0, 0, false);
             }
 
             BridgeClient.FrameSnapshot snap = bridge.pollNewFrame();
@@ -115,6 +118,47 @@ public final class IosMcClientMod implements ClientModInitializer {
                             bridge.tapHome();
                             return 1;
                         }))
+                        .then(ClientCommandManager.literal("color")
+                                .executes(ctx -> {
+                                    ctx.getSource().sendFeedback(Text.literal(
+                                            "[iOS-MC] Current finish: " + config.resolvedColor().displayName
+                                                    + " | Presets: " + IosPhoneColor.allIds()));
+                                    return 1;
+                                })
+                                .then(ClientCommandManager.argument("preset", StringArgumentType.word())
+                                        .executes(ctx -> {
+                                            String raw = StringArgumentType.getString(ctx, "preset").trim().toLowerCase();
+                                            IosPhoneColor chosen = IosPhoneColor.byId(raw);
+                                            if (!chosen.id.equals(raw)) {
+                                                ctx.getSource().sendError(Text.literal(
+                                                        "[iOS-MC] Unknown color '" + raw + "'. Presets: " + IosPhoneColor.allIds()));
+                                                return 0;
+                                            }
+                                            config.phoneColor = chosen.id;
+                                            config.save();
+                                            ctx.getSource().sendFeedback(Text.literal(
+                                                    "[iOS-MC] iPhone 14 finish set to " + chosen.displayName));
+                                            return 1;
+                                        })))
+                        .then(ClientCommandManager.literal("audio")
+                                .executes(ctx -> {
+                                    config.bridgeAudio = !config.bridgeAudio;
+                                    config.save();
+                                    ctx.getSource().sendFeedback(Text.literal("[iOS-MC] Background iOS audio: " + (config.bridgeAudio ? "ON" : "MUTED")));
+                                    return 1;
+                                }))
+                        .then(ClientCommandManager.literal("fps")
+                                .then(ClientCommandManager.argument("handheld", IntegerArgumentType.integer(5, 60))
+                                        .then(ClientCommandManager.argument("fullscreen", IntegerArgumentType.integer(10, 60))
+                                                .executes(ctx -> {
+                                                    config.handheldFps = IntegerArgumentType.getInteger(ctx, "handheld");
+                                                    config.fullscreenFps = IntegerArgumentType.getInteger(ctx, "fullscreen");
+                                                    config.save();
+                                                    ctx.getSource().sendFeedback(Text.literal(
+                                                            "[iOS-MC] Target FPS set: handheld=" + config.handheldFps
+                                                                    + " fullscreen=" + config.fullscreenFps));
+                                                    return 1;
+                                                }))))
                         .then(ClientCommandManager.literal("flipy").executes(ctx -> {
                             config.flipY = !config.flipY;
                             config.save();
@@ -129,8 +173,12 @@ public final class IosMcClientMod implements ClientModInitializer {
                         .then(ClientCommandManager.literal("status").executes(ctx -> {
                             ctx.getSource().sendFeedback(Text.literal(
                                     "[iOS-MC] " + bridge.status()
+                                            + " | finish=" + config.resolvedColor().displayName
+                                            + " | audio=" + (config.bridgeAudio ? "on" : "mute")
                                             + " | frames=" + bridge.rxFrames()
                                             + " | fps=" + bridge.rxFps()
+                                            + " | rtt=" + (bridge.rttMs() >= 0 ? bridge.rttMs() + "ms" : "n/a")
+                                            + " | reconnects=" + bridge.reconnectCount()
                                             + " | native=" + bridge.nativeWidth() + "x" + bridge.nativeHeight()));
                             return 1;
                         }))));

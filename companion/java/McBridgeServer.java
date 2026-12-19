@@ -24,8 +24,9 @@ import java.util.Locale;
 
 /**
  * Opt-in, token-authenticated localhost TCP bridge (127.0.0.1:27045) for the Minecraft 1.21.1
- * Fabric client mod. Streams GPU-rendered metal2vulkan frames tapped from DisplayLink and relays
- * touch/HID inputs to ikernel's private Unix panel.sock (same UID -> passes SO_PEERCRED).
+ * Fabric client mod. Streams GPU-rendered metal2vulkan frames tapped from DisplayLink, keeps
+ * iOS AudioLink active in the background while Minecraft is displaying the phone, lets gpu-host
+ * sleep when the iPhone is holstered, and relays touch/HID inputs to ikernel's panel.sock.
  */
 final class McBridgeServer {
     private static final String TAG = "iOSMCBridge";
@@ -44,14 +45,20 @@ final class McBridgeServer {
     private static final int MAGIC_TIME  = 0x4D544449; // 'IDTM' (kernel/hostlink.h)
     private static final int MAGIC_NOPIC = 0x504E4449; // 'IDNP' (kernel/hostlink.h)
 
+    private static final int CFG_FLAG_AUDIO = 1 << 0;
+
     private static final Object LOCK = new Object();
+    private static final Object STREAM_LOCK = new Object();
     private static Context appContext;
     private static volatile boolean running;
     private static volatile boolean clientConnected;
+    private static volatile boolean mainForeground;
     private static volatile int activeW, activeH, activeFps;
+    private static volatile boolean activeAudio;
     private static ServerSocket server;
     private static Socket activeClient;
     private static Thread acceptThread;
+    private static AudioLink bridgeAudio;
 
     private McBridgeServer() {}
 
@@ -101,14 +108,54 @@ final class McBridgeServer {
         Gpu.RefreshMode.HZ60.save(c);
     }
 
+    /** Tracks whether MainActivity owns foreground audio so background bridge AudioLink never doubles audio. */
+    static void setMainForeground(boolean foreground) {
+        synchronized (LOCK) {
+            mainForeground = foreground;
+            syncBridgeAudioLocked();
+        }
+    }
+
+    private static void syncBridgeAudioLocked() {
+        boolean want = running && clientConnected && activeAudio && !mainForeground && appContext != null;
+        if (want) {
+            if (bridgeAudio == null) {
+                AudioLink a = new AudioLink();
+                a.start(appContext, AudioLink.socketPath(appContext));
+                bridgeAudio = a;
+                Log.i(TAG, "Background bridge AudioLink started");
+            }
+        } else if (bridgeAudio != null) {
+            bridgeAudio.stop();
+            bridgeAudio = null;
+            Log.i(TAG, "Background bridge AudioLink stopped");
+        }
+    }
+
+    private static void applyStreamState(int w, int h, int fps, boolean audio) {
+        boolean streamOn = clientConnected && w > 0 && h > 0 && fps > 0;
+        activeW = streamOn ? w : 0;
+        activeH = streamOn ? h : 0;
+        activeFps = streamOn ? Math.max(1, Math.min(60, fps)) : 0;
+        activeAudio = streamOn && audio;
+        // Drop DisplayLink bridge active bit when holstered so gpu-host returns to 2 FPS idle.
+        DisplayLink.setBridgeConfig(streamOn, activeW, activeH, activeFps);
+        synchronized (STREAM_LOCK) {
+            STREAM_LOCK.notifyAll();
+        }
+        synchronized (LOCK) {
+            syncBridgeAudioLocked();
+        }
+    }
+
     static String statusSummary(Context c) {
         if (!isEnabled(c)) return "Off (opt-in localhost bridge)";
         if (clientConnected) {
             if (activeW > 0 && activeH > 0) {
-                return String.format(Locale.US, "Connected · %dx%d @ %d fps (127.0.0.1:%d)",
-                        activeW, activeH, activeFps, DEFAULT_PORT);
+                return String.format(Locale.US, "Connected · %dx%d @ %d fps · Audio %s (127.0.0.1:%d)",
+                        activeW, activeH, activeFps, activeAudio ? "On" : "Muted", DEFAULT_PORT);
             }
-            return "Connected · Paused (iPhone holstered)";
+            return "Connected · Idle (iPhone holstered)";
         }
         return "Listening on 127.0.0.1:" + DEFAULT_PORT + " · Waiting for Minecraft";
     }
@@ -133,14 +180,19 @@ final class McBridgeServer {
         Socket cl;
         synchronized (LOCK) {
             running = false;
+            clientConnected = false;
+            activeAudio = false;
+            syncBridgeAudioLocked();
             ss = server;
             server = null;
             cl = activeClient;
             activeClient = null;
         }
-        clientConnected = false;
         activeW = activeH = activeFps = 0;
         DisplayLink.setBridgeConfig(false, 0, 0, 0);
+        synchronized (STREAM_LOCK) {
+            STREAM_LOCK.notifyAll();
+        }
         closeQuiet(cl);
         closeQuiet(ss);
     }
@@ -175,8 +227,8 @@ final class McBridgeServer {
         } catch (IOException e) {
             if (running) Log.w(TAG, "bridge accept loop ended", e);
         } finally {
-            DisplayLink.setBridgeConfig(false, 0, 0, 0);
             clientConnected = false;
+            applyStreamState(0, 0, 0, false);
         }
     }
 
@@ -227,10 +279,7 @@ final class McBridgeServer {
             }
 
             clientConnected = true;
-            activeW = 320;
-            activeH = 692;
-            activeFps = 30;
-            DisplayLink.setBridgeConfig(true, activeW, activeH, activeFps);
+            applyStreamState(320, 692, 30, true);
             Log.i(TAG, "Minecraft client authenticated");
 
             final Socket clientSock = s;
@@ -249,12 +298,9 @@ final class McBridgeServer {
                     int rw = b.getShort() & 0xFFFF;
                     int rh = b.getShort() & 0xFFFF;
                     int fps = b.getShort() & 0xFFFF;
-                    b.getShort(); // flags (reserved)
+                    int flags = b.getShort() & 0xFFFF;
                     b.getInt();   // reserved
-                    activeW = rw;
-                    activeH = rh;
-                    activeFps = Math.max(0, Math.min(60, fps));
-                    DisplayLink.setBridgeConfig(true, activeW, activeH, activeFps);
+                    applyStreamState(rw, rh, fps, (flags & CFG_FLAG_AUDIO) != 0);
                 } else if (pktMagic == MAGIC_TOUCH) {
                     in.readFully(body16);
                     panelRelay.sendTimedPacket(MAGIC_TOUCH, body16);
@@ -279,8 +325,7 @@ final class McBridgeServer {
             Log.i(TAG, "Minecraft client disconnected: " + e.getMessage());
         } finally {
             clientConnected = false;
-            activeW = activeH = activeFps = 0;
-            DisplayLink.setBridgeConfig(false, 0, 0, 0);
+            applyStreamState(0, 0, 0, false);
             panelRelay.close();
             closeQuiet(s);
             if (frameSender != null) {
@@ -302,6 +347,19 @@ final class McBridgeServer {
         ByteBuffer hdrBuf = ByteBuffer.wrap(hdr).order(ByteOrder.LITTLE_ENDIAN);
 
         while (running && !s.isClosed() && clientConnected) {
+            if (activeW <= 0 || activeH <= 0 || activeFps <= 0) {
+                synchronized (STREAM_LOCK) {
+                    while (running && !s.isClosed() && clientConnected
+                            && (activeW <= 0 || activeH <= 0 || activeFps <= 0)) {
+                        try {
+                            STREAM_LOCK.wait(250);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    }
+                }
+                continue;
+            }
             int n = DisplayLink.waitBridgeFrame(direct, meta, 250);
             if (n == -1) {
                 int need = meta[1] * meta[2] * 4;

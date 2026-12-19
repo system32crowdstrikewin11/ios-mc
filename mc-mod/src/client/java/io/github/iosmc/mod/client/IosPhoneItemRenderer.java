@@ -3,6 +3,7 @@
 package io.github.iosmc.mod.client;
 
 import io.github.iosmc.mod.IosMcMod;
+import io.github.iosmc.mod.IosPhoneColor;
 import io.github.iosmc.mod.client.texture.IosScreenTexture;
 import net.fabricmc.fabric.api.client.rendering.v1.BuiltinItemRendererRegistry;
 import net.minecraft.client.render.LightmapTextureManager;
@@ -16,25 +17,44 @@ import net.minecraft.util.Identifier;
 import net.minecraft.util.math.RotationAxis;
 
 /**
- * Renders a proportioned 3D iPhone model in Steve's hand (and GUI/third-person/ground)
- * with the live metal2vulkan iOS screen texture on the front glass.
+ * Renders an authentic 3D iPhone 14 model in Steve's hand (and GUI/third-person/ground):
+ * rounded chassis & flat aluminum rails, tactile side buttons, diagonal dual rear cameras with
+ * metallic rings/lenses/True Tone flash/rear mic, selectable finish presets (default Purple),
+ * and fullbright anti-aliased rounded live metal2vulkan iOS display with front notch.
  */
 public final class IosPhoneItemRenderer implements BuiltinItemRendererRegistry.DynamicItemRenderer {
     private static final Identifier CHASSIS_TEX = Identifier.of(IosMcMod.MOD_ID, "textures/item/iphone_chassis.png");
 
-    // Outer chassis dimensions in item space (centered at 0.5, 0.5, 0.5), matching 640:1384 aspect
-    private static final float BODY_W = 0.42f;
-    private static final float BODY_H = 0.88f;
-    private static final float BODY_D = 0.055f;
+    // Outer iPhone 14 chassis dimensions in item space (centered at 0.5, 0.5, 0.5)
+    private static final float BODY_W = 0.430f;
+    private static final float BODY_H = 0.892f;
+    private static final float BODY_D = 0.054f;
+    private static final float BODY_R = 0.068f;
 
-    // Screen inset on front face (exact 640 / 1384 = 0.4624 aspect)
-    private static final float SCR_H = 0.82f;
+    // Front glass inset slightly inside the colored aluminum outer rim
+    private static final float GLASS_INSET = 0.008f;
+
+    // Live screen inset on front face (exact 640 / 1384 = 0.4624 aspect, concentric with BODY_R)
+    private static final float SCR_H = 0.836f;
     private static final float SCR_W = SCR_H * (640f / 1384f);
 
-    private final IosScreenTexture screenTexture;
+    // Precomputed CCW rounded-rectangle loops (even vertex counts for exact quad triangulation)
+    private static final float[][] OUTER_LOOP = buildRoundedRect(BODY_W * 0.5f, BODY_H * 0.5f, BODY_R, 6);
+    private static final float[][] FRONT_GLASS_LOOP = buildRoundedRect(
+            BODY_W * 0.5f - GLASS_INSET, BODY_H * 0.5f - GLASS_INSET, BODY_R - GLASS_INSET * 0.85f, 6);
+    private static final float[][] BACK_GLASS_LOOP = buildRoundedRect(
+            BODY_W * 0.5f - 0.005f, BODY_H * 0.5f - 0.005f, BODY_R - 0.004f, 6);
+    private static final float[][] ISLAND_LOOP = buildRoundedRect(0.098f, 0.098f, 0.038f, 4);
 
-    public IosPhoneItemRenderer(IosScreenTexture screenTexture) {
+    private static final float[][] CIRCLE_16 = buildCircle(16);
+    private static final float[][] CIRCLE_12 = buildCircle(12);
+
+    private final IosScreenTexture screenTexture;
+    private final IosMcConfig config;
+
+    public IosPhoneItemRenderer(IosScreenTexture screenTexture, IosMcConfig config) {
         this.screenTexture = screenTexture;
+        this.config = config;
     }
 
     @Override
@@ -44,58 +64,267 @@ public final class IosPhoneItemRenderer implements BuiltinItemRendererRegistry.D
         matrices.translate(0.5f, 0.5f, 0.5f);
 
         if (mode == ModelTransformationMode.FIRST_PERSON_RIGHT_HAND) {
-            matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(-14f));
-            matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-8f));
+            matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(-12f));
+            matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-5f));
         } else if (mode == ModelTransformationMode.FIRST_PERSON_LEFT_HAND) {
-            matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(14f));
-            matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-8f));
+            matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(12f));
+            matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-5f));
         }
 
+        final IosPhoneColor color = config.resolvedColor();
         final float hx = BODY_W * 0.5f;
         final float hy = BODY_H * 0.5f;
         final float hz = BODY_D * 0.5f;
 
-        // 1. Render 3D metallic body + rear camera island
         VertexConsumer body = vertexConsumers.getBuffer(RenderLayer.getEntitySolid(CHASSIS_TEX));
-        MatrixStack.Entry entry = matrices.peek();
+        MatrixStack.Entry e = matrices.peek();
 
-        // Front bezel (near-black glass)
-        quad(body, entry, -hx, -hy, hz, hx, -hy, hz, hx, hy, hz, -hx, hy, hz,
-                0, 0, 1, 20, 22, 28, light, overlay);
-        // Back glass (space-titanium charcoal)
-        quad(body, entry, hx, -hy, -hz, -hx, -hy, -hz, -hx, hy, -hz, hx, hy, -hz,
-                0, 0, -1, 46, 50, 58, light, overlay);
-        // Metallic titanium side rails
-        quad(body, entry, -hx, -hy, -hz, -hx, -hy, hz, -hx, hy, hz, -hx, hy, -hz,
-                -1, 0, 0, 96, 102, 114, light, overlay);
-        quad(body, entry, hx, -hy, hz, hx, -hy, -hz, hx, hy, -hz, hx, hy, hz,
-                1, 0, 0, 96, 102, 114, light, overlay);
-        quad(body, entry, -hx, hy, hz, hx, hy, hz, hx, hy, -hz, -hx, hy, -hz,
-                0, 1, 0, 108, 114, 126, light, overlay);
-        quad(body, entry, -hx, -hy, -hz, hx, -hy, -hz, hx, -hy, hz, -hx, -hy, hz,
-                0, -1, 0, 74, 80, 90, light, overlay);
+        // 1. Anodized flat aluminum chassis perimeter & front/back metallic rim
+        drawExtrudedWall(body, e, OUTER_LOOP, 0f, 0f, -hz, hz,
+                color.railR(), color.railG(), color.railB(), light, overlay);
+        drawLoopFront(body, e, OUTER_LOOP, 0f, 0f, hz,
+                color.railR(), color.railG(), color.railB(), light, overlay);
+        drawLoopBack(body, e, OUTER_LOOP, 0f, 0f, -hz,
+                color.railR(), color.railG(), color.railB(), light, overlay);
 
-        // Rear camera plateau (top-left on back)
-        float cx0 = 0.02f, cx1 = hx - 0.03f, cy0 = hy - 0.22f, cy1 = hy - 0.03f, cz = -hz - 0.016f;
-        quad(body, entry, cx1, cy0, cz, cx0, cy0, cz, cx0, cy1, cz, cx1, cy1, cz,
-                0, 0, -1, 30, 34, 42, light, overlay);
+        // 2. Front black OLED glass bezel (slightly proud of rim) & rear glossy colored glass
+        drawLoopFront(body, e, FRONT_GLASS_LOOP, 0f, 0f, hz + 0.0012f,
+                12, 13, 16, light, overlay);
+        drawLoopBack(body, e, BACK_GLASS_LOOP, 0f, 0f, -hz - 0.0010f,
+                color.backR(), color.backG(), color.backB(), light, overlay);
 
-        // 2. Render live emissive iOS screen on front glass (fullbright so readable in dark scenes)
+        // 3. Subtle tonal center emblem on rear glass (geometric silhouette, zero trademark assets)
+        drawDiscBack(body, e, CIRCLE_12, 0f, 0.02f, -hz - 0.0018f, 0.044f,
+                color.emblemR(), color.emblemG(), color.emblemB(), light, overlay);
+
+        // 4. Tactile flat side buttons + antenna accent bands (iPhone 14 layout)
+        int br = color.buttonR(), bg = color.buttonG(), bb = color.buttonB();
+        // Left rail (-X in front view): Mute switch + Volume Up + Volume Down
+        drawBox(body, e, -hx - 0.0055f, -hx + 0.001f, 0.228f, 0.264f, -0.009f, 0.009f, br, bg, bb, light, overlay);
+        drawBox(body, e, -hx - 0.0065f, -hx + 0.001f, 0.118f, 0.190f, -0.010f, 0.010f, br, bg, bb, light, overlay);
+        drawBox(body, e, -hx - 0.0065f, -hx + 0.001f, 0.022f, 0.094f, -0.010f, 0.010f, br, bg, bb, light, overlay);
+        // Right rail (+X in front view): Side / Power button
+        drawBox(body, e, hx - 0.001f, hx + 0.0065f, 0.062f, 0.172f, -0.010f, 0.010f, br, bg, bb, light, overlay);
+        // Bottom rail (-Y): Lightning port recess
+        drawBox(body, e, -0.044f, 0.044f, -hy - 0.0012f, -hy + 0.001f, -0.008f, 0.008f, 36, 38, 44, light, overlay);
+
+        // 5. Rear iPhone 14 frosted camera plateau (top-left on back -> +X, +Y in front coordinates)
+        final float camCx = hx - 0.026f - 0.098f;
+        final float camCy = hy - 0.026f - 0.098f;
+        final float islandZ = -hz - 0.012f;
+        drawExtrudedWall(body, e, ISLAND_LOOP, camCx, camCy, islandZ, -hz,
+                color.buttonR(), color.buttonG(), color.buttonB(), light, overlay);
+        drawLoopBack(body, e, ISLAND_LOOP, camCx, camCy, islandZ,
+                color.islandR(), color.islandG(), color.islandB(), light, overlay);
+
+        // Diagonal dual cameras (looking at back: top-left = +X,+Y; bottom-right = -X,-Y)
+        final float lensOff = 0.045f;
+        drawCameraLens(body, e, camCx + lensOff, camCy + lensOff, islandZ, color, light, overlay);
+        drawCameraLens(body, e, camCx - lensOff, camCy - lensOff, islandZ, color, light, overlay);
+
+        // True Tone LED flash (back top-right = -X,+Y)
+        final float flashX = camCx - lensOff;
+        final float flashY = camCy + lensOff;
+        drawDiscBack(body, e, CIRCLE_12, flashX, flashY, islandZ - 0.0016f, 0.021f,
+                color.ringR(), color.ringG(), color.ringB(), light, overlay);
+        drawDiscBack(body, e, CIRCLE_12, flashX, flashY, islandZ - 0.0024f, 0.0165f,
+                244, 240, 224, light, overlay);
+
+        // Rear microphone port (back bottom-left = +X,-Y)
+        drawDiscBack(body, e, CIRCLE_12, camCx + lensOff, camCy - lensOff, islandZ - 0.0018f, 0.009f,
+                34, 34, 40, light, overlay);
+
+        // 6. Live fullbright anti-aliased rounded iOS display + front iPhone 14 notch
         final float sx = SCR_W * 0.5f;
         final float sy = SCR_H * 0.5f;
-        final float sz = hz + 0.0025f;
-        VertexConsumer scr = vertexConsumers.getBuffer(RenderLayer.getEntityCutoutNoCull(screenTexture.id()));
+        final float sz = hz + 0.0030f;
+        VertexConsumer scr = vertexConsumers.getBuffer(RenderLayer.getEntityTranslucent(screenTexture.id()));
         int fullBright = LightmapTextureManager.MAX_LIGHT_COORDINATE;
-        scr.vertex(entry, -sx, -sy, sz).color(255, 255, 255, 255).texture(0f, 1f)
-                .overlay(overlay).light(fullBright).normal(entry, 0f, 0f, 1f);
-        scr.vertex(entry, sx, -sy, sz).color(255, 255, 255, 255).texture(1f, 1f)
-                .overlay(overlay).light(fullBright).normal(entry, 0f, 0f, 1f);
-        scr.vertex(entry, sx, sy, sz).color(255, 255, 255, 255).texture(1f, 0f)
-                .overlay(overlay).light(fullBright).normal(entry, 0f, 0f, 1f);
-        scr.vertex(entry, -sx, sy, sz).color(255, 255, 255, 255).texture(0f, 0f)
-                .overlay(overlay).light(fullBright).normal(entry, 0f, 0f, 1f);
+        scr.vertex(e, -sx, -sy, sz).color(255, 255, 255, 255).texture(0f, 1f)
+                .overlay(overlay).light(fullBright).normal(e, 0f, 0f, 1f);
+        scr.vertex(e, sx, -sy, sz).color(255, 255, 255, 255).texture(1f, 1f)
+                .overlay(overlay).light(fullBright).normal(e, 0f, 0f, 1f);
+        scr.vertex(e, sx, sy, sz).color(255, 255, 255, 255).texture(1f, 0f)
+                .overlay(overlay).light(fullBright).normal(e, 0f, 0f, 1f);
+        scr.vertex(e, -sx, sy, sz).color(255, 255, 255, 255).texture(0f, 0f)
+                .overlay(overlay).light(fullBright).normal(e, 0f, 0f, 1f);
 
         matrices.pop();
+    }
+
+    private static void drawCameraLens(VertexConsumer vc, MatrixStack.Entry e,
+                                       float cx, float cy, float islandZ, IosPhoneColor color,
+                                       int light, int overlay) {
+        final float outerR = 0.041f;
+        final float innerRingR = 0.034f;
+        final float barrelZ = islandZ - 0.0095f;
+
+        // Raised anodized outer lens housing wall
+        drawCylinderWall(vc, e, CIRCLE_16, cx, cy, outerR, barrelZ, islandZ,
+                color.ringR(), color.ringG(), color.ringB(), light, overlay);
+        // Metallic anodized bevel ring face
+        drawRingBack(vc, e, CIRCLE_16, cx, cy, barrelZ, innerRingR, outerR,
+                color.railR(), color.railG(), color.railB(), light, overlay);
+        // Dark sapphire camera surround
+        drawDiscBack(vc, e, CIRCLE_16, cx, cy, barrelZ - 0.0005f, innerRingR,
+                18, 20, 24, light, overlay);
+        // Inner dark lens barrel ring
+        drawDiscBack(vc, e, CIRCLE_16, cx, cy, barrelZ - 0.0012f, 0.021f,
+                10, 12, 16, light, overlay);
+        // Deep optical aperture glass + subtle blue-teal optical glint
+        drawDiscBack(vc, e, CIRCLE_12, cx, cy, barrelZ - 0.0018f, 0.012f,
+                18, 30, 48, light, overlay);
+        drawDiscBack(vc, e, CIRCLE_12, cx + 0.0045f, cy + 0.0045f, barrelZ - 0.0023f, 0.0042f,
+                76, 118, 152, light, overlay);
+    }
+
+    private static float[][] buildRoundedRect(float hx, float hy, float r, int segsPerCorner) {
+        int ptsPerCorner = segsPerCorner + 1;
+        float[][] out = new float[ptsPerCorner * 4][2];
+        float[] cxs = {hx - r, -hx + r, -hx + r, hx - r};
+        float[] cys = {hy - r, hy - r, -hy + r, -hy + r};
+        int idx = 0;
+        for (int c = 0; c < 4; c++) {
+            double startAng = c * (Math.PI * 0.5);
+            for (int s = 0; s <= segsPerCorner; s++) {
+                double a = startAng + (Math.PI * 0.5) * s / segsPerCorner;
+                out[idx][0] = cxs[c] + (float) Math.cos(a) * r;
+                out[idx][1] = cys[c] + (float) Math.sin(a) * r;
+                idx++;
+            }
+        }
+        return out;
+    }
+
+    private static float[][] buildCircle(int segments) {
+        float[][] out = new float[segments][2];
+        for (int i = 0; i < segments; i++) {
+            double a = (Math.PI * 2.0) * i / segments;
+            out[i][0] = (float) Math.cos(a);
+            out[i][1] = (float) Math.sin(a);
+        }
+        return out;
+    }
+
+    private static void drawLoopFront(VertexConsumer vc, MatrixStack.Entry e, float[][] loop,
+                                      float ox, float oy, float z, int r, int g, int b, int light, int overlay) {
+        int n = loop.length;
+        for (int i = 0; i < n; i += 2) {
+            float[] p0 = loop[i];
+            float[] p1 = loop[(i + 1) % n];
+            float[] p2 = loop[(i + 2) % n];
+            quad(vc, e,
+                    ox, oy, z,
+                    ox + p0[0], oy + p0[1], z,
+                    ox + p1[0], oy + p1[1], z,
+                    ox + p2[0], oy + p2[1], z,
+                    0f, 0f, 1f, r, g, b, light, overlay);
+        }
+    }
+
+    private static void drawLoopBack(VertexConsumer vc, MatrixStack.Entry e, float[][] loop,
+                                     float ox, float oy, float z, int r, int g, int b, int light, int overlay) {
+        int n = loop.length;
+        for (int i = 0; i < n; i += 2) {
+            float[] p0 = loop[i];
+            float[] p1 = loop[(i + 1) % n];
+            float[] p2 = loop[(i + 2) % n];
+            quad(vc, e,
+                    ox, oy, z,
+                    ox + p2[0], oy + p2[1], z,
+                    ox + p1[0], oy + p1[1], z,
+                    ox + p0[0], oy + p0[1], z,
+                    0f, 0f, -1f, r, g, b, light, overlay);
+        }
+    }
+
+    private static void drawExtrudedWall(VertexConsumer vc, MatrixStack.Entry e, float[][] loop,
+                                         float ox, float oy, float zBack, float zFront,
+                                         int r, int g, int b, int light, int overlay) {
+        int n = loop.length;
+        for (int i = 0; i < n; i++) {
+            float[] a = loop[i];
+            float[] p = loop[(i + 1) % n];
+            float dx = p[0] - a[0];
+            float dy = p[1] - a[1];
+            float len = (float) Math.hypot(dx, dy);
+            if (len < 1e-6f) continue;
+            float nx = dy / len;
+            float ny = -dx / len;
+            quad(vc, e,
+                    ox + a[0], oy + a[1], zBack,
+                    ox + p[0], oy + p[1], zBack,
+                    ox + p[0], oy + p[1], zFront,
+                    ox + a[0], oy + a[1], zFront,
+                    nx, ny, 0f, r, g, b, light, overlay);
+        }
+    }
+
+    private static void drawDiscBack(VertexConsumer vc, MatrixStack.Entry e, float[][] unitCircle,
+                                     float cx, float cy, float z, float radius,
+                                     int r, int g, int b, int light, int overlay) {
+        int n = unitCircle.length;
+        for (int i = 0; i < n; i += 2) {
+            float[] p0 = unitCircle[i];
+            float[] p1 = unitCircle[(i + 1) % n];
+            float[] p2 = unitCircle[(i + 2) % n];
+            quad(vc, e,
+                    cx, cy, z,
+                    cx + p2[0] * radius, cy + p2[1] * radius, z,
+                    cx + p1[0] * radius, cy + p1[1] * radius, z,
+                    cx + p0[0] * radius, cy + p0[1] * radius, z,
+                    0f, 0f, -1f, r, g, b, light, overlay);
+        }
+    }
+
+    private static void drawRingBack(VertexConsumer vc, MatrixStack.Entry e, float[][] unitCircle,
+                                     float cx, float cy, float z, float rInner, float rOuter,
+                                     int r, int g, int b, int light, int overlay) {
+        int n = unitCircle.length;
+        for (int i = 0; i < n; i++) {
+            float[] a = unitCircle[i];
+            float[] p = unitCircle[(i + 1) % n];
+            quad(vc, e,
+                    cx + p[0] * rOuter, cy + p[1] * rOuter, z,
+                    cx + a[0] * rOuter, cy + a[1] * rOuter, z,
+                    cx + a[0] * rInner, cy + a[1] * rInner, z,
+                    cx + p[0] * rInner, cy + p[1] * rInner, z,
+                    0f, 0f, -1f, r, g, b, light, overlay);
+        }
+    }
+
+    private static void drawCylinderWall(VertexConsumer vc, MatrixStack.Entry e, float[][] unitCircle,
+                                         float cx, float cy, float radius, float zBack, float zFront,
+                                         int r, int g, int b, int light, int overlay) {
+        int n = unitCircle.length;
+        for (int i = 0; i < n; i++) {
+            float[] a = unitCircle[i];
+            float[] p = unitCircle[(i + 1) % n];
+            float nx = (a[0] + p[0]) * 0.5f;
+            float ny = (a[1] + p[1]) * 0.5f;
+            float nl = (float) Math.hypot(nx, ny);
+            if (nl > 1e-6f) {
+                nx /= nl;
+                ny /= nl;
+            }
+            quad(vc, e,
+                    cx + a[0] * radius, cy + a[1] * radius, zBack,
+                    cx + p[0] * radius, cy + p[1] * radius, zBack,
+                    cx + p[0] * radius, cy + p[1] * radius, zFront,
+                    cx + a[0] * radius, cy + a[1] * radius, zFront,
+                    nx, ny, 0f, r, g, b, light, overlay);
+        }
+    }
+
+    private static void drawBox(VertexConsumer vc, MatrixStack.Entry e,
+                                float x0, float x1, float y0, float y1, float z0, float z1,
+                                int r, int g, int b, int light, int overlay) {
+        quad(vc, e, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, 0, 0, 1, r, g, b, light, overlay);
+        quad(vc, e, x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, 0, 0, -1, r, g, b, light, overlay);
+        quad(vc, e, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, -1, 0, 0, r, g, b, light, overlay);
+        quad(vc, e, x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, 1, 0, 0, r, g, b, light, overlay);
+        quad(vc, e, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0, 1, 0, r, g, b, light, overlay);
+        quad(vc, e, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, 0, -1, 0, r, g, b, light, overlay);
     }
 
     private static void quad(VertexConsumer vc, MatrixStack.Entry e,

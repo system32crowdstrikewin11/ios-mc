@@ -3,6 +3,7 @@
 package io.github.iosmc.mod.client;
 
 import io.github.iosmc.mod.BridgeProtocol;
+import io.github.iosmc.mod.IosPhoneColor;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
@@ -23,6 +24,12 @@ public final class IosMcConfig {
     public int fullscreenHeight = 1384;
     public int fullscreenFps = 60;
     public boolean flipY = false;
+    public String phoneColor = IosPhoneColor.PURPLE.id;
+    public boolean bridgeAudio = true;
+
+    public IosPhoneColor resolvedColor() {
+        return IosPhoneColor.byId(phoneColor);
+    }
 
     private static Path path() {
         return FabricLoader.getInstance().getConfigDir().resolve("iosmc.properties");
@@ -48,6 +55,8 @@ public final class IosMcConfig {
             cfg.fullscreenHeight = parseInt(props.getProperty("fullscreenHeight"), cfg.fullscreenHeight, 160, 2560);
             cfg.fullscreenFps = parseInt(props.getProperty("fullscreenFps"), cfg.fullscreenFps, 10, 60);
             cfg.flipY = Boolean.parseBoolean(props.getProperty("flipY", "false"));
+            cfg.phoneColor = IosPhoneColor.byId(props.getProperty("phoneColor", IosPhoneColor.PURPLE.id)).id;
+            cfg.bridgeAudio = Boolean.parseBoolean(props.getProperty("bridgeAudio", "true"));
         } catch (IOException ignored) {
         }
         return cfg;
@@ -65,6 +74,8 @@ public final class IosMcConfig {
         props.setProperty("fullscreenHeight", Integer.toString(fullscreenHeight));
         props.setProperty("fullscreenFps", Integer.toString(fullscreenFps));
         props.setProperty("flipY", Boolean.toString(flipY));
+        props.setProperty("phoneColor", resolvedColor().id);
+        props.setProperty("bridgeAudio", Boolean.toString(bridgeAudio));
         try {
             Path p = path();
             Files.createDirectories(p.getParent());

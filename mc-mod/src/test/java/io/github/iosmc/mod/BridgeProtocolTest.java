@@ -21,15 +21,15 @@ class BridgeProtocolTest {
     }
 
     @Test
-    void configEncodingIs16Bytes() {
-        byte[] pkt = BridgeProtocol.encodeConfig(320, 692, 30, 0);
+    void configEncodingIncludesAudioFlag() {
+        byte[] pkt = BridgeProtocol.encodeConfig(320, 692, 30, BridgeProtocol.CFG_FLAG_AUDIO);
         assertEquals(16, pkt.length);
         ByteBuffer b = ByteBuffer.wrap(pkt).order(ByteOrder.LITTLE_ENDIAN);
         assertEquals(BridgeProtocol.MAGIC_CFG, b.getInt());
         assertEquals(320, b.getShort() & 0xFFFF);
         assertEquals(692, b.getShort() & 0xFFFF);
         assertEquals(30, b.getShort() & 0xFFFF);
-        assertEquals(0, b.getShort() & 0xFFFF);
+        assertEquals(BridgeProtocol.CFG_FLAG_AUDIO, b.getShort() & 0xFFFF);
         assertEquals(0, b.getInt());
     }
 
@@ -43,6 +43,17 @@ class BridgeProtocolTest {
         assertEquals(BridgeProtocol.TOUCH_DOWN, b.getInt());
         assertEquals(0.0f, b.getFloat(), 1e-6f);
         assertEquals(1.0f, b.getFloat(), 1e-6f);
+    }
+
+    @Test
+    void volumeKeyEncodingMatchesHidConsumerUsages() {
+        byte[] up = BridgeProtocol.encodeKey(BridgeProtocol.PAGE_CONSUMER, BridgeProtocol.USAGE_VOLUME_UP, true);
+        ByteBuffer b = ByteBuffer.wrap(up).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals(BridgeProtocol.MAGIC_KEY, b.getInt());
+        assertEquals(0x0C, b.getInt());
+        assertEquals(0xE9, b.getInt());
+        assertEquals(1, b.getInt());
+        assertEquals(0, b.getInt());
     }
 
     @Test
@@ -60,5 +71,17 @@ class BridgeProtocolTest {
         assertEquals(42, h.seq());
         assertEquals(3, h.flags());
         assertEquals(640 * 1384 * 4, h.byteLen());
+    }
+
+    @Test
+    void phoneColorDefaultsToPurpleAndCyclesCleanly() {
+        assertEquals(IosPhoneColor.PURPLE, IosPhoneColor.byId(null));
+        assertEquals(IosPhoneColor.PURPLE, IosPhoneColor.byId("unknown"));
+        assertEquals(IosPhoneColor.MIDNIGHT, IosPhoneColor.byId("MIDNIGHT"));
+        IosPhoneColor cur = IosPhoneColor.PURPLE;
+        for (int i = 0; i < IosPhoneColor.values().length; i++) {
+            cur = cur.next();
+        }
+        assertEquals(IosPhoneColor.PURPLE, cur);
     }
 }

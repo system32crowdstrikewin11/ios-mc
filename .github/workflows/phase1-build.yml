@@ -1,4 +1,4 @@
-name: Phase 1 Build (Companion APK + Fabric 1.21.1 Mod)
+name: Build (Companion APK + Fabric 1.21.1 Mod)
 
 on:
   workflow_dispatch:

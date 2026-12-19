@@ -231,6 +231,21 @@ replace_exact(
     "BackgroundService.java stop bridge",
 )
 
+# 4b. Patch MainActivity.java so background bridge AudioLink yields cleanly when Companion is foregrounded
+main_java = work / "app/src/dev/idroid/panel/MainActivity.java"
+replace_exact(
+    main_java,
+    "        final AudioLink startSound = new AudioLink();\n        sound = startSound;",
+    "        McBridgeServer.setMainForeground(true);\n        final AudioLink startSound = new AudioLink();\n        sound = startSound;",
+    "MainActivity.java foreground audio handoff",
+)
+replace_exact(
+    main_java,
+    "        if (volume != null) volume.stop();\n        if (sound != null) sound.stop();\n        link.stop();",
+    "        if (volume != null) volume.stop();\n        if (sound != null) sound.stop();\n        McBridgeServer.setMainForeground(false);\n        link.stop();",
+    "MainActivity.java background audio handoff",
+)
+
 # 5. Patch SettingsActivity.java to expose Minecraft Bridge controls & rebrand title
 settings_java = work / "app/src/dev/idroid/panel/SettingsActivity.java"
 replace_exact(
@@ -246,7 +261,7 @@ replace_exact(
             ui.switchRow(g, getString(R.string.stop_on_remove), getString(R.string.stop_on_remove_detail),
                     prefs.getBoolean(BackgroundService.STOP_ON_REMOVE, false),
                     (button, checked) -> prefs.edit().putBoolean(BackgroundService.STOP_ON_REMOVE, checked).apply());
-            LinearLayout mcGroup = group("Minecraft Bridge (Phase 1)");
+            LinearLayout mcGroup = group("Minecraft Bridge");
             ui.switchRow(mcGroup, "Enable Minecraft Bridge", McBridgeServer.statusSummary(this),
                     McBridgeServer.isEnabled(this),
                     (button, checked) -> {
@@ -380,7 +395,7 @@ mkdir -p "$O/classes" "$O/hidden-classes" "$O/dex" "$O/gen" "$O/lib/arm64-v8a" "
 # Extract verified upstream native binaries & guest assets
 unzip -qo "$CACHE_APK" "lib/arm64-v8a/*" "assets/*" -d "$UP"
 
-VERSION_NAME="0.1.0-p1-$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)"
+VERSION_NAME="0.2.0-p2-$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)"
 VERSION_CODE="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 
 "$BT/aapt2" compile --dir "$WORK/app/res" -o "$O/res.zip"
