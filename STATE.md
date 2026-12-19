@@ -56,3 +56,5 @@ Stop When: Live `metal2vulkan` iOS frames appear on both the handheld 3D iPhone 
 - 2026-12-18: Repo bootstrapped (`main` + `dev`).
 - 2026-12-18: Phase 0 complete (Conditional Go confirmed by owner). Locked 2-part Companion APK + Minecraft 1.21.1 Fabric architecture, `640x1384@2` native / `320x692@30` handheld bridge, and Mali/PanVK strategy.
 - 2026-12-19: Phase 1 implementation written (`companion/` EGL frame tap + `McBridgeServer` + rebranding, `mc-mod/` Fabric 1.21.1 handheld 3D iPhone + fullscreen UI, CI workflow); pushing to `dev` for CI build.
+- 2026-12-19: Phase 1 COMPLETE on POCO X6 Pro — Companion APK (`f8bdb24`) + Fabric 1.21.1 mod verified with live `metal2vulkan` frames in handheld 3D iPhone & fullscreen; 1.21.1 menu blur fixed in `6dfc5ef` (CI run `50451654356`).
+- 2026-12-19: Phase 2 handoff specs — iPhone 14 hardware visuals & UX: anti-aliased rounded screen & chassis corners, authentic iPhone 14 Purple back (diagonal dual cameras, flash, mic, flat rails, side buttons + `/iosmc color` presets), front iPhone 14 notch, and lifted first-person hand pose so the bottom iOS dock isn't clipped.
