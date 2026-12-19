@@ -106,7 +106,7 @@ final class McBridgeServer {
         c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE).edit()
                 .putInt(PhoneDisplay.WIDTH, 320)
                 .putInt(PhoneDisplay.SCALE, 2)
-                .apply();
+                .commit();
         Gpu.RefreshMode.HZ60.save(c);
     }
 

@@ -280,6 +280,7 @@ replace_exact(
             row(mcGroup, "Apply Low-Res MC Preset (640x1384@2, 60 Hz, 512 MiB GPU)",
                     "Prevents jetsam wallpaper/Gallery crashes & halves GPU load with MojoLauncher", v -> {
                 McBridgeServer.applyLowResPreset(this);
+                render();
                 new android.app.AlertDialog.Builder(this)
                         .setTitle("Restart iOS to apply preset?")
                         .setMessage("Saved 640x1384@2 + 60 Hz + 512 MiB GPU surface RAM. Restart iOS now so it takes effect immediately.")
@@ -312,6 +313,16 @@ replace_exact(
     '                List<String> cmd = a.command(c, host);\n                cmd.addAll(hostFlags(home));',
     '                List<String> cmd = a.command(c, host);\n                cmd.addAll(hostFlags(home));\n                if (c.getSharedPreferences("panel", android.content.Context.MODE_PRIVATE).getBoolean("mc_bridge_enabled", false) && !cmd.contains("--surface-ram")) {\n                    Collections.addAll(cmd, "--surface-ram", "512");\n                }',
     "Gpu.java 512 MiB surface-ram co-residency cap",
+)
+
+# 5c. Patch CameraLink.java to reuse preview stream for stills when Minecraft Bridge is enabled
+# (avoids multi-hundred-MB 12MP YUV DMA-BUF/ISP ring spikes that trigger lmkd LOW_MEMORY kills)
+camera_java = work / "app/src/dev/idroid/panel/CameraLink.java"
+replace_exact(
+    camera_java,
+    '        if (constrainedMemory(context)) {\n            Size preview = previewSize(context, sizes);\n            if (preview != null) return preview;',
+    '        if (constrainedMemory(context) || context.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean("mc_bridge_enabled", false)) {\n            Size preview = previewSize(context, sizes);\n            if (preview != null) return preview;',
+    "CameraLink.java co-residency low-memory still path",
 )
 
 # 6. Disable upstream tiann/iDroid update checks & point repo links to ios-mc (TRADEMARKS.md)
