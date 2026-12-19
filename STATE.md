@@ -9,12 +9,12 @@ Stop When: Phase 2 Fabric mod + Companion APK are verified on unrooted POCO X6 P
 - **Dev machine:** POCO X6 Pro (`2311DRK48I`, Dimensity 8300-Ultra `MT6897`, Mali-G615 MC6 `r44p1`, Android 16 SDK 36, Linux `6.1.193`), unrooted `u0_a306`, Termux-only.
 - **Project target:** Public (unrooted Android devices running MojoLauncher; verified first on POCO X6 Pro / Mali-G615 MC6).
 - **Upstream / Reference Pins:**
-  - `tiann/iDroid` @ `bda2553d28caea4b03ce23fc6e2204ecc66cf91b` (local gitignored clone `~/ios-mc/iDroid`, GPL-3.0-or-later; custom brand/name/icon required per `TRADEMARKS.md`).
+  - `tiann/iDroid` @ `1f530508f9319c1b3fc4b79989d5eb96613895c3` (local gitignored clone `~/ios-mc/iDroid`, GPL-3.0-or-later; custom brand/name/icon required per `TRADEMARKS.md`).
   - Minecraft `1.21.1` + Fabric Loader `0.20.1` + Yarn `1.21.1+build.3` + Fabric API `0.116.19+1.21.1` (verified 2026-12-18).
 
 ## Locked Architecture & Invariants (Phase 0 Go — 2026-12-18)
 1. **Two-Part Unrooted Public Architecture:**
-   - **Companion iOS Runtime APK** (custom-branded patchset over `tiann/iDroid` @ `bda2553`, built via GitHub Actions): runs `ikernel` + `gpu-host` (`metal2vulkan`) + `BackgroundService` unrooted; adds opt-in **Minecraft Bridge Mode** exposing a per-session token-authenticated loopback bridge (`127.0.0.1`) that bypasses `kHiddenPresentWaitMs` (500 ms / 2 FPS, `gpu/host/gpu-host.cpp:3650-3654,3925`) while Minecraft is connected, streams GPU-rendered frames directly from `DisplayOut` (`gpu/host/display_out.hpp`) + background `AudioLink` (`audio.sock`), and relays inputs to `panel.sock` (`kernel/hostlink.h`).
+   - **Companion iOS Runtime APK** (custom-branded patchset over `tiann/iDroid` @ `1f53050`, built via GitHub Actions): runs `ikernel` + `gpu-host` (`metal2vulkan`) + `BackgroundService` unrooted; adds opt-in **Minecraft Bridge Mode** exposing a per-session token-authenticated loopback bridge (`127.0.0.1`) that bypasses `kHiddenPresentWaitMs` (500 ms / 2 FPS, `gpu/host/gpu-host.cpp:3650-3654,3925`) while Minecraft is connected, streams GPU-rendered frames directly from `DisplayOut` (`gpu/host/display_out.hpp`) + background `AudioLink` (`audio.sock`), and relays inputs to `panel.sock` (`kernel/hostlink.h`).
    - **Minecraft 1.21.1 Fabric Client Mod** (targets MojoLauncher GL4ES/LTW/Zink): renders live iOS texture onto a 3D handheld iPhone 14 item in Steve's hand and a toggleable fullscreen screen, navigable via direct touch/mouse and pure Minecraft controls.
 2. **Low-Res Scaling Invariant:** Native iOS display fixed at `640x1384@2` (`320 pt` @ `2x`, `--phone-display 640x1384@2` with MobileGestalt cache refresh; `PhoneDisplay.java:12,38-44,99-104`, `kernel/identity.cpp:76-85`, `#1763`/`#1388`). Bridge streams downscaled `320x692` @ 30 FPS in handheld mode and `640x1384` @ up to 60 FPS in fullscreen.
 3. **GPU & Co-Residency Invariants:** `metal2vulkan` hardware rendering required (no silent CPU fallback). Evaluate bundled PanVK (`libvulkan_panfrost.so`, `mali-panvk` r11) vs 60 Hz stock Mali `r44p1` in Phase 2 to mitigate `#1601` (MT6897 120 Hz `ERROR_DEVICE_LOST`) and `#472` (missing `dualSrcBlend`). Default co-residency budget: `--refresh 60`, `--surface-ram 512`, MC heap ~2 GB (12 GB RAM recommended; 8 GB min w/ memory expansion).
@@ -26,7 +26,7 @@ Stop When: Phase 2 Fabric mod + Companion APK are verified on unrooted POCO X6 P
 - `pack.sh` / `run.sh`: Context packer and fail-safe command runner.
 - `.gitignore`: Excludes `iDroid/`, `.cache/`, `out/`, packs, secrets, and large binaries.
 - `companion/`: Rebranded `iOS-MC Companion` bridge (`upstream.env`, EGL/GLES `AHardwareBuffer` frame tap `jni/bridge_tap.{h,c}`, `java/McBridgeServer.java`, original `BootAnimation.java` + launcher icons).
-- `scripts/build-companion.sh`: Patches pinned `iDroid @ bda2553`, verifies zero trademark/package leaks, builds `iosmc-companion.apk`.
+- `scripts/build-companion.sh`: Patches pinned `iDroid @ 1f53050`, verifies zero trademark/package leaks, builds `iosmc-companion.apk`.
 - `mc-mod/`: Fabric 1.21.1 mod (`BridgeProtocol`, `IosPhoneColor`, `IosPhoneItem`, `IosPhoneItemRenderer` 3D iPhone 14 model, `IosFullscreenScreen`, `BridgeClient`, `IosScreenTexture`, JUnit tests).
 - `.github/workflows/phase1-build.yml`: CI builds both `iosmc-companion.apk` and `iosmc-fabric-1.21.1-*.jar`.
 
@@ -56,3 +56,4 @@ Stop When: Phase 2 Fabric mod + Companion APK are verified on unrooted POCO X6 P
 - 2026-12-18: Repo bootstrapped (`main` + `dev`); Phase 0 Conditional Go locked.
 - 2026-12-19: Phase 1 COMPLETE on POCO X6 Pro — Companion APK (`f8bdb24`) + Fabric 1.21.1 mod (`6dfc5ef`, CI run `50451654356`) verified with live `metal2vulkan` frames in handheld 3D iPhone & fullscreen.
 - 2026-12-19: Phase 2 started — implementing iPhone 14 hardware visuals, rounded screen + notch, lifted hand pose, color presets, expanded controls, and keepalive recovery.
+- 2026-12-19: Rebased Companion onto iDroid 1f53050 (Float32 audio, GPU/PanVK fixes), added --surface-ram 512 co-residency cap, foreground tap pause, 1-tap Low-Res preset restart, and 1st/3rd-person iPhone pose polish.

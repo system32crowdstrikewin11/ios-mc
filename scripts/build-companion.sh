@@ -277,10 +277,23 @@ replace_exact(
                 McBridgeServer.regenerateToken(this);
                 render();
             });
-            row(mcGroup, "Apply Low-Res MC Preset (640x1384@2, 60 Hz)",
-                    "Recommended for handheld 3D iPhone & MojoLauncher co-residency (takes effect on next boot)", v -> {
+            row(mcGroup, "Apply Low-Res MC Preset (640x1384@2, 60 Hz, 512 MiB GPU)",
+                    "Prevents jetsam wallpaper/Gallery crashes & halves GPU load with MojoLauncher", v -> {
                 McBridgeServer.applyLowResPreset(this);
-                android.widget.Toast.makeText(this, "Preset applied (640x1384@2, 60 Hz). Restart iOS to apply.", android.widget.Toast.LENGTH_LONG).show();
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("Restart iOS to apply preset?")
+                        .setMessage("Saved 640x1384@2 + 60 Hz + 512 MiB GPU surface RAM. Restart iOS now so it takes effect immediately.")
+                        .setPositiveButton("Restart iOS Now", (d, w) -> {
+                            final android.content.Context app = getApplicationContext();
+                            new Thread(() -> {
+                                Kernel.restart(app);
+                                runOnUiThread(() -> startActivity(
+                                        new android.content.Intent(app, MainActivity.class)
+                                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)));
+                            }, "mc-preset-restart").start();
+                        })
+                        .setNegativeButton("Later", null)
+                        .show();
             });
         }""",
     "SettingsActivity.java Minecraft Bridge section",
@@ -290,6 +303,15 @@ replace_exact(
     '        TextView name = label(head, "iDroid", 24, WHITE);',
     f'        TextView name = label(head, "{app_name}", 24, WHITE);',
     "SettingsActivity.java about heading",
+)
+
+# 5b. Patch Gpu.java to cap surface RAM at 512 MiB when Minecraft Bridge is enabled (prevents jetsam OOM with MojoLauncher)
+gpu_java = work / "app/src/dev/idroid/panel/Gpu.java"
+replace_exact(
+    gpu_java,
+    '                List<String> cmd = a.command(c, host);\n                cmd.addAll(hostFlags(home));',
+    '                List<String> cmd = a.command(c, host);\n                cmd.addAll(hostFlags(home));\n                if (c.getSharedPreferences("panel", android.content.Context.MODE_PRIVATE).getBoolean("mc_bridge_enabled", false) && !cmd.contains("--surface-ram")) {\n                    Collections.addAll(cmd, "--surface-ram", "512");\n                }',
+    "Gpu.java 512 MiB surface-ram co-residency cap",
 )
 
 # 6. Disable upstream tiann/iDroid update checks & point repo links to ios-mc (TRADEMARKS.md)

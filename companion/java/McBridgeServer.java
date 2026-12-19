@@ -53,6 +53,8 @@ final class McBridgeServer {
     private static volatile boolean running;
     private static volatile boolean clientConnected;
     private static volatile boolean mainForeground;
+    private static volatile int reqW, reqH, reqFps;
+    private static volatile boolean reqAudio;
     private static volatile int activeW, activeH, activeFps;
     private static volatile boolean activeAudio;
     private static ServerSocket server;
@@ -108,11 +110,11 @@ final class McBridgeServer {
         Gpu.RefreshMode.HZ60.save(c);
     }
 
-    /** Tracks whether MainActivity owns foreground audio so background bridge AudioLink never doubles audio. */
+    /** Tracks whether MainActivity is foregrounded so enlarged Companion has zero bridge GL/audio overhead. */
     static void setMainForeground(boolean foreground) {
         synchronized (LOCK) {
             mainForeground = foreground;
-            syncBridgeAudioLocked();
+            reconcileStreamLocked();
         }
     }
 
@@ -132,19 +134,27 @@ final class McBridgeServer {
         }
     }
 
-    private static void applyStreamState(int w, int h, int fps, boolean audio) {
-        boolean streamOn = clientConnected && w > 0 && h > 0 && fps > 0;
-        activeW = streamOn ? w : 0;
-        activeH = streamOn ? h : 0;
-        activeFps = streamOn ? Math.max(1, Math.min(60, fps)) : 0;
-        activeAudio = streamOn && audio;
-        // Drop DisplayLink bridge active bit when holstered so gpu-host returns to 2 FPS idle.
+    private static void reconcileStreamLocked() {
+        // Pause GLES frame tap when iPhone is holstered OR while Companion itself is enlarged/foregrounded.
+        boolean streamOn = running && clientConnected && !mainForeground && reqW > 0 && reqH > 0 && reqFps > 0;
+        activeW = streamOn ? reqW : 0;
+        activeH = streamOn ? reqH : 0;
+        activeFps = streamOn ? Math.max(1, Math.min(60, reqFps)) : 0;
+        activeAudio = streamOn && reqAudio;
         DisplayLink.setBridgeConfig(streamOn, activeW, activeH, activeFps);
+        syncBridgeAudioLocked();
         synchronized (STREAM_LOCK) {
             STREAM_LOCK.notifyAll();
         }
+    }
+
+    private static void applyStreamState(int w, int h, int fps, boolean audio) {
         synchronized (LOCK) {
-            syncBridgeAudioLocked();
+            reqW = w;
+            reqH = h;
+            reqFps = fps;
+            reqAudio = audio;
+            reconcileStreamLocked();
         }
     }
 
