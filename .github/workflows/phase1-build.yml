@@ -1,0 +1,76 @@
+name: Phase 1 Build (Companion APK + Fabric 1.21.1 Mod)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+jobs:
+  companion-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Load upstream pin
+        run: |
+          source companion/upstream.env
+          echo "UPSTREAM_REPO=$UPSTREAM_REPO" >> "$GITHUB_ENV"
+          echo "UPSTREAM_COMMIT=$UPSTREAM_COMMIT" >> "$GITHUB_ENV"
+          echo "UPSTREAM_APK_SHA256=$UPSTREAM_APK_SHA256" >> "$GITHUB_ENV"
+      - name: Checkout pinned upstream iDroid
+        run: |
+          git init iDroid
+          git -C iDroid remote add origin "https://github.com/${UPSTREAM_REPO}.git"
+          git -C iDroid fetch --depth=1 origin "${UPSTREAM_COMMIT}"
+          git -C iDroid checkout --detach "${UPSTREAM_COMMIT}"
+      - name: Install Android SDK 37 & NDK 29
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          NDK_VER="29.0.14206865"
+          [ -d "$ANDROID_HOME/ndk/$NDK_VER" ] || yes | "$SDKMANAGER" "ndk;$NDK_VER" >/dev/null
+          [ -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ] || yes | "$SDKMANAGER" "platforms;android-37.0" >/dev/null
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/$NDK_VER" >> "$GITHUB_ENV"
+      - name: Cache verified upstream iDroid-beta.apk
+        uses: actions/cache@v4
+        with:
+          path: .cache/upstream-idroid-beta.apk
+          key: upstream-idroid-apk-${{ env.UPSTREAM_APK_SHA256 }}
+      - name: Build rebranded iOS-MC Companion APK
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          ./scripts/build-companion.sh
+          unzip -l out/iosmc-companion.apk | grep -E 'libidroidpanel\.so|libidroidrelay\.so|libgpuhost\.so|libvulkan_panfrost\.so|classes\.dex'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iosmc-companion-apk
+          path: |
+            out/iosmc-companion.apk
+            out/iosmc-companion.apk.sha256
+          if-no-files-found: error
+
+  fabric-mod:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.2
+      - name: Build & test Fabric 1.21.1 mod
+        working-directory: mc-mod
+        run: |
+          gradle test build --no-daemon --stacktrace
+          ls -lh build/libs/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iosmc-fabric-1.21.1-mod
+          path: mc-mod/build/libs/iosmc-fabric-1.21.1-*.jar
+          if-no-files-found: error

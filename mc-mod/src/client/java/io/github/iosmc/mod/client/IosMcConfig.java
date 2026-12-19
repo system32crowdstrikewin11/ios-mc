@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package io.github.iosmc.mod.client;
+
+import io.github.iosmc.mod.BridgeProtocol;
+import net.fabricmc.loader.api.FabricLoader;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
+
+public final class IosMcConfig {
+    public String host = "127.0.0.1";
+    public int port = BridgeProtocol.DEFAULT_PORT;
+    public String token = "";
+    public int handheldWidth = 320;
+    public int handheldHeight = 692;
+    public int handheldFps = 30;
+    public int fullscreenWidth = 640;
+    public int fullscreenHeight = 1384;
+    public int fullscreenFps = 60;
+    public boolean flipY = false;
+
+    private static Path path() {
+        return FabricLoader.getInstance().getConfigDir().resolve("iosmc.properties");
+    }
+
+    public static IosMcConfig load() {
+        IosMcConfig cfg = new IosMcConfig();
+        Path p = path();
+        if (!Files.exists(p)) {
+            cfg.save();
+            return cfg;
+        }
+        Properties props = new Properties();
+        try (InputStream in = Files.newInputStream(p)) {
+            props.load(in);
+            cfg.host = props.getProperty("host", cfg.host).trim();
+            cfg.port = parseInt(props.getProperty("port"), cfg.port, 1024, 65535);
+            cfg.token = props.getProperty("token", "").trim();
+            cfg.handheldWidth = parseInt(props.getProperty("handheldWidth"), cfg.handheldWidth, 128, 1280);
+            cfg.handheldHeight = parseInt(props.getProperty("handheldHeight"), cfg.handheldHeight, 128, 2560);
+            cfg.handheldFps = parseInt(props.getProperty("handheldFps"), cfg.handheldFps, 5, 60);
+            cfg.fullscreenWidth = parseInt(props.getProperty("fullscreenWidth"), cfg.fullscreenWidth, 160, 1280);
+            cfg.fullscreenHeight = parseInt(props.getProperty("fullscreenHeight"), cfg.fullscreenHeight, 160, 2560);
+            cfg.fullscreenFps = parseInt(props.getProperty("fullscreenFps"), cfg.fullscreenFps, 10, 60);
+            cfg.flipY = Boolean.parseBoolean(props.getProperty("flipY", "false"));
+        } catch (IOException ignored) {
+        }
+        return cfg;
+    }
+
+    public void save() {
+        Properties props = new Properties();
+        props.setProperty("host", host);
+        props.setProperty("port", Integer.toString(port));
+        props.setProperty("token", token == null ? "" : token.trim());
+        props.setProperty("handheldWidth", Integer.toString(handheldWidth));
+        props.setProperty("handheldHeight", Integer.toString(handheldHeight));
+        props.setProperty("handheldFps", Integer.toString(handheldFps));
+        props.setProperty("fullscreenWidth", Integer.toString(fullscreenWidth));
+        props.setProperty("fullscreenHeight", Integer.toString(fullscreenHeight));
+        props.setProperty("fullscreenFps", Integer.toString(fullscreenFps));
+        props.setProperty("flipY", Boolean.toString(flipY));
+        try {
+            Path p = path();
+            Files.createDirectories(p.getParent());
+            try (OutputStream out = Files.newOutputStream(p)) {
+                props.store(out, "iOS-MC Bridge Configuration (127.0.0.1 loopback only)");
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static int parseInt(String s, int def, int min, int max) {
+        if (s == null) return def;
+        try {
+            int v = Integer.parseInt(s.trim());
+            return Math.max(min, Math.min(max, v));
+        } catch (NumberFormatException e) {
+            return def;
+        }
+    }
+}

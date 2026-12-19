@@ -1,0 +1,416 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package io.github.iosmc.companion;
+
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.util.Log;
+
+import java.io.DataInputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Locale;
+
+/**
+ * Opt-in, token-authenticated localhost TCP bridge (127.0.0.1:27045) for the Minecraft 1.21.1
+ * Fabric client mod. Streams GPU-rendered metal2vulkan frames tapped from DisplayLink and relays
+ * touch/HID inputs to ikernel's private Unix panel.sock (same UID -> passes SO_PEERCRED).
+ */
+final class McBridgeServer {
+    private static final String TAG = "iOSMCBridge";
+    static final String PREF_ENABLED = "mc_bridge_enabled";
+    static final String PREF_TOKEN = "mc_bridge_token";
+    static final int DEFAULT_PORT = 27045;
+
+    private static final int MAGIC_HELLO = 0x42434D49; // 'IMCB'
+    private static final int MAGIC_OK    = 0x4B4F434D; // 'MCOK'
+    private static final int MAGIC_CFG   = 0x4746434D; // 'MCFG'
+    private static final int MAGIC_FRAME = 0x5246434D; // 'MCFR'
+    private static final int MAGIC_PING  = 0x4950434D; // 'MCPI'
+    private static final int MAGIC_PONG  = 0x4F50434D; // 'MCPO'
+    private static final int MAGIC_TOUCH = 0x43544449; // 'IDTC' (kernel/hostlink.h)
+    private static final int MAGIC_KEY   = 0x594B4449; // 'IDKY' (kernel/hostlink.h)
+    private static final int MAGIC_TIME  = 0x4D544449; // 'IDTM' (kernel/hostlink.h)
+    private static final int MAGIC_NOPIC = 0x504E4449; // 'IDNP' (kernel/hostlink.h)
+
+    private static final Object LOCK = new Object();
+    private static Context appContext;
+    private static volatile boolean running;
+    private static volatile boolean clientConnected;
+    private static volatile int activeW, activeH, activeFps;
+    private static ServerSocket server;
+    private static Socket activeClient;
+    private static Thread acceptThread;
+
+    private McBridgeServer() {}
+
+    static boolean isEnabled(Context c) {
+        return c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(PREF_ENABLED, false);
+    }
+
+    static void setEnabled(Context c, boolean enabled) {
+        c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putBoolean(PREF_ENABLED, enabled).apply();
+        if (enabled) start(c);
+        else stop();
+    }
+
+    static synchronized String token(Context c) {
+        SharedPreferences prefs = c.getSharedPreferences("panel", Context.MODE_PRIVATE);
+        String tok = prefs.getString(PREF_TOKEN, null);
+        if (tok == null || tok.length() != 32) {
+            tok = regenerateToken(c);
+        }
+        return tok;
+    }
+
+    static synchronized String regenerateToken(Context c) {
+        byte[] raw = new byte[16];
+        new SecureRandom().nextBytes(raw);
+        StringBuilder sb = new StringBuilder(32);
+        for (byte b : raw) sb.append(String.format(Locale.US, "%02x", b & 0xFF));
+        String tok = sb.toString();
+        c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putString(PREF_TOKEN, tok).apply();
+        disconnectClient();
+        return tok;
+    }
+
+    static void copyTokenToClipboard(Context c) {
+        ClipboardManager cm = c.getSystemService(ClipboardManager.class);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("iOS-MC Bridge Token", token(c)));
+        }
+    }
+
+    /** Applies locked Phase 0 low-res scaling preset: 320pt @ 2x (640x1384@2) + 60 Hz cap. */
+    static void applyLowResPreset(Context c) {
+        c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE).edit()
+                .putInt(PhoneDisplay.WIDTH, 320)
+                .putInt(PhoneDisplay.SCALE, 2)
+                .apply();
+        Gpu.RefreshMode.HZ60.save(c);
+    }
+
+    static String statusSummary(Context c) {
+        if (!isEnabled(c)) return "Off (opt-in localhost bridge)";
+        if (clientConnected) {
+            if (activeW > 0 && activeH > 0) {
+                return String.format(Locale.US, "Connected · %dx%d @ %d fps (127.0.0.1:%d)",
+                        activeW, activeH, activeFps, DEFAULT_PORT);
+            }
+            return "Connected · Paused (iPhone holstered)";
+        }
+        return "Listening on 127.0.0.1:" + DEFAULT_PORT + " · Waiting for Minecraft";
+    }
+
+    static void syncWithPreference(Context c) {
+        if (isEnabled(c)) start(c);
+        else stop();
+    }
+
+    static void start(Context c) {
+        synchronized (LOCK) {
+            appContext = c.getApplicationContext();
+            if (running) return;
+            running = true;
+            acceptThread = new Thread(McBridgeServer::acceptLoop, "mc-bridge-accept");
+            acceptThread.start();
+        }
+    }
+
+    static void stop() {
+        ServerSocket ss;
+        Socket cl;
+        synchronized (LOCK) {
+            running = false;
+            ss = server;
+            server = null;
+            cl = activeClient;
+            activeClient = null;
+        }
+        clientConnected = false;
+        activeW = activeH = activeFps = 0;
+        DisplayLink.setBridgeConfig(false, 0, 0, 0);
+        closeQuiet(cl);
+        closeQuiet(ss);
+    }
+
+    private static void disconnectClient() {
+        Socket cl;
+        synchronized (LOCK) {
+            cl = activeClient;
+            activeClient = null;
+        }
+        closeQuiet(cl);
+    }
+
+    private static void acceptLoop() {
+        try {
+            InetAddress lo = InetAddress.getByAddress(new byte[]{127, 0, 0, 1});
+            ServerSocket ss = new ServerSocket(DEFAULT_PORT, 4, lo);
+            ss.setReuseAddress(true);
+            synchronized (LOCK) {
+                if (!running) {
+                    closeQuiet(ss);
+                    return;
+                }
+                server = ss;
+            }
+            Log.i(TAG, "Minecraft bridge listening on 127.0.0.1:" + DEFAULT_PORT);
+            while (running) {
+                Socket s = ss.accept();
+                s.setTcpNoDelay(true);
+                handleClient(s);
+            }
+        } catch (IOException e) {
+            if (running) Log.w(TAG, "bridge accept loop ended", e);
+        } finally {
+            DisplayLink.setBridgeConfig(false, 0, 0, 0);
+            clientConnected = false;
+        }
+    }
+
+    private static void handleClient(Socket s) {
+        Socket prev;
+        synchronized (LOCK) {
+            prev = activeClient;
+            activeClient = s;
+        }
+        closeQuiet(prev);
+
+        final Object writeLock = new Object();
+        final PanelRelay panelRelay = new PanelRelay(appContext);
+        Thread frameSender = null;
+        try {
+            s.setSoTimeout(3000);
+            DataInputStream in = new DataInputStream(s.getInputStream());
+            OutputStream out = s.getOutputStream();
+
+            byte[] hello = new byte[8];
+            in.readFully(hello);
+            ByteBuffer hb = ByteBuffer.wrap(hello).order(ByteOrder.LITTLE_ENDIAN);
+            int magic = hb.getInt();
+            int version = hb.getShort() & 0xFFFF;
+            int tokLen = hb.getShort() & 0xFFFF;
+            if (magic != MAGIC_HELLO || version != 1 || tokLen <= 0 || tokLen > 128) {
+                Log.w(TAG, "bridge handshake invalid");
+                return;
+            }
+            byte[] gotTok = new byte[tokLen];
+            in.readFully(gotTok);
+            byte[] wantTok = token(appContext).getBytes(StandardCharsets.US_ASCII);
+            if (!MessageDigest.isEqual(gotTok, wantTok)) {
+                Log.w(TAG, "bridge token mismatch");
+                try { Thread.sleep(500); } catch (InterruptedException ignored) {}
+                return;
+            }
+            s.setSoTimeout(0);
+
+            long frameSz = DisplayLink.frameSize();
+            int natW = (int) (frameSz >>> 32);
+            int natH = (int) (frameSz & 0xFFFFFFFFL);
+            ByteBuffer ok = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(MAGIC_OK).putShort((short) natW).putShort((short) natH);
+            synchronized (writeLock) {
+                out.write(ok.array());
+                out.flush();
+            }
+
+            clientConnected = true;
+            activeW = 320;
+            activeH = 692;
+            activeFps = 30;
+            DisplayLink.setBridgeConfig(true, activeW, activeH, activeFps);
+            Log.i(TAG, "Minecraft client authenticated");
+
+            final Socket clientSock = s;
+            frameSender = new Thread(() -> sendFramesLoop(clientSock, out, writeLock), "mc-bridge-frames");
+            frameSender.start();
+
+            byte[] word = new byte[4];
+            byte[] body12 = new byte[12];
+            byte[] body16 = new byte[16];
+            while (running && !s.isClosed()) {
+                in.readFully(word);
+                int pktMagic = ByteBuffer.wrap(word).order(ByteOrder.LITTLE_ENDIAN).getInt();
+                if (pktMagic == MAGIC_CFG) {
+                    in.readFully(body12);
+                    ByteBuffer b = ByteBuffer.wrap(body12).order(ByteOrder.LITTLE_ENDIAN);
+                    int rw = b.getShort() & 0xFFFF;
+                    int rh = b.getShort() & 0xFFFF;
+                    int fps = b.getShort() & 0xFFFF;
+                    b.getShort(); // flags (reserved)
+                    b.getInt();   // reserved
+                    activeW = rw;
+                    activeH = rh;
+                    activeFps = Math.max(0, Math.min(60, fps));
+                    DisplayLink.setBridgeConfig(true, activeW, activeH, activeFps);
+                } else if (pktMagic == MAGIC_TOUCH) {
+                    in.readFully(body16);
+                    panelRelay.sendTimedPacket(MAGIC_TOUCH, body16);
+                } else if (pktMagic == MAGIC_KEY) {
+                    in.readFully(body16);
+                    panelRelay.sendRawPacket(MAGIC_KEY, body16);
+                } else if (pktMagic == MAGIC_PING) {
+                    byte[] seqBytes = new byte[4];
+                    in.readFully(seqBytes);
+                    ByteBuffer pong = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                            .putInt(MAGIC_PONG).put(seqBytes);
+                    synchronized (writeLock) {
+                        out.write(pong.array());
+                        out.flush();
+                    }
+                } else {
+                    Log.w(TAG, "unknown bridge packet: 0x" + Integer.toHexString(pktMagic));
+                    break;
+                }
+            }
+        } catch (IOException e) {
+            Log.i(TAG, "Minecraft client disconnected: " + e.getMessage());
+        } finally {
+            clientConnected = false;
+            activeW = activeH = activeFps = 0;
+            DisplayLink.setBridgeConfig(false, 0, 0, 0);
+            panelRelay.close();
+            closeQuiet(s);
+            if (frameSender != null) {
+                frameSender.interrupt();
+                try { frameSender.join(500); } catch (InterruptedException ignored) {}
+            }
+            synchronized (LOCK) {
+                if (activeClient == s) activeClient = null;
+            }
+        }
+    }
+
+    private static void sendFramesLoop(Socket s, OutputStream out, Object writeLock) {
+        int cap = 640 * 1384 * 4;
+        ByteBuffer direct = ByteBuffer.allocateDirect(cap);
+        byte[] copyBuf = new byte[cap];
+        int[] meta = new int[4]; // [0]=lastSeq(in/out), [1]=w, [2]=h, [3]=flags
+        byte[] hdr = new byte[20];
+        ByteBuffer hdrBuf = ByteBuffer.wrap(hdr).order(ByteOrder.LITTLE_ENDIAN);
+
+        while (running && !s.isClosed() && clientConnected) {
+            int n = DisplayLink.waitBridgeFrame(direct, meta, 250);
+            if (n == -1) {
+                int need = meta[1] * meta[2] * 4;
+                if (need > 0 && need <= 1280 * 2560 * 4) {
+                    direct = ByteBuffer.allocateDirect(need);
+                    copyBuf = new byte[need];
+                }
+                continue;
+            }
+            if (n <= 0) continue;
+            direct.position(0);
+            direct.get(copyBuf, 0, n);
+            hdrBuf.clear();
+            hdrBuf.putInt(MAGIC_FRAME)
+                    .putShort((short) meta[1])
+                    .putShort((short) meta[2])
+                    .putInt(meta[0])
+                    .putInt(meta[3])
+                    .putInt(n);
+            try {
+                synchronized (writeLock) {
+                    out.write(hdr, 0, 20);
+                    out.write(copyBuf, 0, n);
+                    out.flush();
+                }
+            } catch (IOException e) {
+                closeQuiet(s);
+                break;
+            }
+        }
+    }
+
+    /** Relays touch/HID packets into ikernel's private Unix panel.sock (same UID). */
+    private static final class PanelRelay {
+        private final Context ctx;
+        private HostSocket sock;
+        private OutputStream out;
+
+        PanelRelay(Context ctx) {
+            this.ctx = ctx;
+        }
+
+        private synchronized boolean ensureConnected() {
+            if (sock != null && out != null) return true;
+            try {
+                File path = PanelLink.socketPath(ctx);
+                if (!path.exists()) return false;
+                HostSocket hs = HostSocket.connect(path);
+                OutputStream os = hs.getOutputStream();
+                // Tell hostlink not to scan GPU-presented frames on this input-only socket.
+                ByteBuffer nopic = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
+                        .putInt(MAGIC_NOPIC).putInt(1).putInt(0).putInt(0).putInt(0);
+                os.write(nopic.array());
+                os.flush();
+                sock = hs;
+                out = os;
+                final java.io.InputStream is = hs.getInputStream();
+                Thread drain = new Thread(() -> {
+                    byte[] sink = new byte[4096];
+                    try {
+                        while (is.read(sink) >= 0) {
+                            // Discard IDPW/IDSR responses so ikernel's send buffer never blocks.
+                        }
+                    } catch (IOException ignored) {}
+                }, "mc-bridge-panel-drain");
+                drain.setDaemon(true);
+                drain.start();
+                return true;
+            } catch (IOException e) {
+                close();
+                return false;
+            }
+        }
+
+        synchronized void sendTimedPacket(int magic, byte[] body16) {
+            if (!ensureConnected()) return;
+            try {
+                long nanos = System.nanoTime();
+                ByteBuffer pkt = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN)
+                        .putInt(MAGIC_TIME).putLong(nanos).putLong(0L)
+                        .putInt(magic).put(body16, 0, 16);
+                out.write(pkt.array());
+                out.flush();
+            } catch (IOException e) {
+                close();
+            }
+        }
+
+        synchronized void sendRawPacket(int magic, byte[] body16) {
+            if (!ensureConnected()) return;
+            try {
+                ByteBuffer pkt = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
+                        .putInt(magic).put(body16, 0, 16);
+                out.write(pkt.array());
+                out.flush();
+            } catch (IOException e) {
+                close();
+            }
+        }
+
+        synchronized void close() {
+            closeQuiet(sock);
+            sock = null;
+            out = null;
+        }
+    }
+
+    private static void closeQuiet(java.io.Closeable c) {
+        if (c == null) return;
+        try { c.close(); } catch (IOException ignored) {}
+    }
+}

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "iosmc",
+  "version": "${version}",
+  "name": "iOS-MC Bridge",
+  "description": "Displays live metal2vulkan iOS frames on a handheld 3D iPhone item and interactive fullscreen overlay via the unrooted iOS-MC Companion app.",
+  "authors": [
+    "system32crowdstrikewin11"
+  ],
+  "license": "GPL-3.0-or-later",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "io.github.iosmc.mod.IosMcMod"
+    ],
+    "client": [
+      "io.github.iosmc.mod.client.IosMcClientMod"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
