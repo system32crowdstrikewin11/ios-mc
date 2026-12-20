@@ -71,21 +71,21 @@ public final class IosPhoneItemRenderer implements BuiltinItemRendererRegistry.D
         matrices.translate(0.5f, 0.5f, 0.5f);
 
         if (mode == ModelTransformationMode.FIRST_PERSON_RIGHT_HAND) {
-            if (config.landscape) {
+            if (config.isLandscape()) {
                 matrices.translate(-0.14f, -0.06f, 0.0f);
             }
             matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(-12f));
             matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-5f));
         } else if (mode == ModelTransformationMode.FIRST_PERSON_LEFT_HAND) {
-            if (config.landscape) {
+            if (config.isLandscape()) {
                 matrices.translate(0.14f, -0.06f, 0.0f);
             }
             matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(12f));
             matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-5f));
         }
-        if (config.landscape) {
-            // Rotate 90 deg CCW into Landscape Left (notch on left, power on top, volume on bottom)
-            matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(90f));
+        if (config.isLandscape()) {
+            // +90 deg CCW = Landscape Left (notch left), -90 deg CW = Landscape Right (notch right)
+            matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(config.isLandscapeRight() ? -90f : 90f));
         }
 
         final IosPhoneColor color = config.resolvedColor();
@@ -199,15 +199,20 @@ public final class IosPhoneItemRenderer implements BuiltinItemRendererRegistry.D
 
         matrices.push();
         float side = rightHand ? 1f : -1f;
-        if (!config.landscape) {
+        if (!config.isLandscape()) {
             // Portrait: hand grips lower-outer back corner strictly behind -hz (-0.027)
             matrices.translate(side * 0.21f, -0.42f, -0.095f);
             matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(side * -22f));
             matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-32f));
-        } else {
-            // Landscape (already rotated 90 deg CCW): grip bottom-right outer edge behind rear glass
+        } else if (!config.isLandscapeRight()) {
+            // Landscape Left (rotated +90 deg CCW): grip bottom-right outer edge behind rear glass
             matrices.translate(-0.26f, side * -0.44f, -0.095f);
             matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(-78f));
+            matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-28f));
+        } else {
+            // Landscape Right (rotated -90 deg CW): mirror grip so arm still enters from bottom-outer edge
+            matrices.translate(0.26f, side * 0.44f, -0.095f);
+            matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(78f));
             matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-28f));
         }
 

@@ -26,8 +26,42 @@ public final class IosMcConfig {
     public boolean flipY = false;
     public String phoneColor = IosPhoneColor.PURPLE.id;
     public boolean bridgeAudio = true;
-    public boolean landscape = false;
+    public int orientation = BridgeProtocol.ORIENT_PORTRAIT;
     public boolean mcCamera = true;
+    public boolean micReal = true;
+    public boolean micGameAudio = false;
+
+    public boolean isLandscape() {
+        return orientation == BridgeProtocol.ORIENT_LANDSCAPE_LEFT
+                || orientation == BridgeProtocol.ORIENT_LANDSCAPE_RIGHT;
+    }
+
+    public boolean isLandscapeRight() {
+        return orientation == BridgeProtocol.ORIENT_LANDSCAPE_RIGHT;
+    }
+
+    public void cycleOrientation() {
+        orientation = (orientation + 1) % 3;
+    }
+
+    public String orientationShortLabel() {
+        if (orientation == BridgeProtocol.ORIENT_LANDSCAPE_LEFT) return "Land L";
+        if (orientation == BridgeProtocol.ORIENT_LANDSCAPE_RIGHT) return "Land R";
+        return "Port";
+    }
+
+    public String orientationLongName() {
+        if (orientation == BridgeProtocol.ORIENT_LANDSCAPE_LEFT) return "Landscape Left";
+        if (orientation == BridgeProtocol.ORIENT_LANDSCAPE_RIGHT) return "Landscape Right";
+        return "Portrait";
+    }
+
+    public String micModeSummary() {
+        if (micReal && micGameAudio) return "Real+Game";
+        if (micReal) return "Real";
+        if (micGameAudio) return "Game";
+        return "Muted";
+    }
 
     public IosPhoneColor resolvedColor() {
         return IosPhoneColor.byId(phoneColor);
@@ -59,8 +93,15 @@ public final class IosMcConfig {
             cfg.flipY = Boolean.parseBoolean(props.getProperty("flipY", "false"));
             cfg.phoneColor = IosPhoneColor.byId(props.getProperty("phoneColor", IosPhoneColor.PURPLE.id)).id;
             cfg.bridgeAudio = Boolean.parseBoolean(props.getProperty("bridgeAudio", "true"));
-            cfg.landscape = Boolean.parseBoolean(props.getProperty("landscape", "false"));
+            if (props.containsKey("orientation")) {
+                cfg.orientation = parseInt(props.getProperty("orientation"), BridgeProtocol.ORIENT_PORTRAIT, 0, 2);
+            } else {
+                cfg.orientation = Boolean.parseBoolean(props.getProperty("landscape", "false"))
+                        ? BridgeProtocol.ORIENT_LANDSCAPE_LEFT : BridgeProtocol.ORIENT_PORTRAIT;
+            }
             cfg.mcCamera = Boolean.parseBoolean(props.getProperty("mcCamera", "true"));
+            cfg.micReal = Boolean.parseBoolean(props.getProperty("micReal", "true"));
+            cfg.micGameAudio = Boolean.parseBoolean(props.getProperty("micGameAudio", "false"));
         } catch (IOException ignored) {
         }
         return cfg;
@@ -80,8 +121,10 @@ public final class IosMcConfig {
         props.setProperty("flipY", Boolean.toString(flipY));
         props.setProperty("phoneColor", resolvedColor().id);
         props.setProperty("bridgeAudio", Boolean.toString(bridgeAudio));
-        props.setProperty("landscape", Boolean.toString(landscape));
+        props.setProperty("orientation", Integer.toString(orientation));
         props.setProperty("mcCamera", Boolean.toString(mcCamera));
+        props.setProperty("micReal", Boolean.toString(micReal));
+        props.setProperty("micGameAudio", Boolean.toString(micGameAudio));
         try {
             Path p = path();
             Files.createDirectories(p.getParent());

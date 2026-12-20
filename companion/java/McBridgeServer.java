@@ -32,6 +32,8 @@ final class McBridgeServer {
     private static final String TAG = "iOSMCBridge";
     static final String PREF_ENABLED = "mc_bridge_enabled";
     static final String PREF_TOKEN = "mc_bridge_token";
+    static final String PREF_MIC_REAL = "mc_mic_real";
+    static final String PREF_MIC_GAME = "mc_mic_game";
     static final int DEFAULT_PORT = 27045;
 
     private static final int MAGIC_HELLO = 0x42434D49; // 'IMCB'
@@ -41,6 +43,7 @@ final class McBridgeServer {
     private static final int MAGIC_PING      = 0x4950434D; // 'MCPI'
     private static final int MAGIC_PONG      = 0x4F50434D; // 'MCPO'
     private static final int MAGIC_AUDIO       = 0x5541434D; // 'MCAU'
+    private static final int MAGIC_MIC_PCM     = 0x434D434D; // 'MCMC' (MC -> Companion 48kHz mono PCM16)
     private static final int MAGIC_CAM_STATE   = 0x5343434D; // 'MCCS'
     private static final int MAGIC_CAM_FRAME   = 0x4643434D; // 'MCCF'
     private static final int MAGIC_GAMEPAD_DEV = 0x44474449; // 'IDGD'
@@ -50,9 +53,16 @@ final class McBridgeServer {
     private static final int MAGIC_TIME  = 0x4D544449; // 'IDTM' (kernel/hostlink.h)
     private static final int MAGIC_NOPIC = 0x504E4449; // 'IDNP' (kernel/hostlink.h)
 
-    private static final int CFG_FLAG_AUDIO     = 1 << 0;
-    private static final int CFG_FLAG_LANDSCAPE = 1 << 1;
-    private static final int CFG_FLAG_MC_CAMERA = 1 << 2;
+    private static final int CFG_FLAG_AUDIO           = 1 << 0;
+    private static final int CFG_FLAG_LANDSCAPE       = 1 << 1;
+    private static final int CFG_FLAG_MC_CAMERA       = 1 << 2;
+    private static final int CFG_FLAG_LANDSCAPE_RIGHT = 1 << 3;
+    private static final int CFG_FLAG_MIC_REAL        = 1 << 4;
+    private static final int CFG_FLAG_MIC_GAME        = 1 << 5;
+
+    private static final int ORIENT_PORTRAIT        = 0;
+    private static final int ORIENT_LANDSCAPE_LEFT  = 1;
+    private static final int ORIENT_LANDSCAPE_RIGHT = 2;
 
     private static final Object LOCK = new Object();
     private static final Object STREAM_LOCK = new Object();
@@ -62,8 +72,10 @@ final class McBridgeServer {
     private static volatile boolean mainForeground;
     private static volatile int reqW, reqH, reqFps;
     private static volatile boolean reqAudio;
-    private static volatile boolean reqLandscape;
+    private static volatile int reqOrient = ORIENT_PORTRAIT;
     private static volatile boolean reqMcCamera = true;
+    private static volatile boolean reqMicReal = true;
+    private static volatile boolean reqMicGame = false;
     private static volatile int activeW, activeH, activeFps;
     private static volatile boolean activeAudio;
     private static OutputStream activeOut;
@@ -83,6 +95,26 @@ final class McBridgeServer {
         c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putBoolean(PREF_ENABLED, enabled).apply();
         if (enabled) start(c);
         else stop();
+    }
+
+    static boolean isMicRealEnabled(Context c) {
+        return c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(PREF_MIC_REAL, true);
+    }
+
+    static void setMicRealEnabled(Context c, boolean enabled) {
+        c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putBoolean(PREF_MIC_REAL, enabled).apply();
+        reqMicReal = enabled;
+        MicLink.setRouting(reqMicReal, reqMicGame);
+    }
+
+    static boolean isMicGameEnabled(Context c) {
+        return c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(PREF_MIC_GAME, false);
+    }
+
+    static void setMicGameEnabled(Context c, boolean enabled) {
+        c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putBoolean(PREF_MIC_GAME, enabled).apply();
+        reqMicGame = enabled;
+        MicLink.setRouting(reqMicReal, reqMicGame);
     }
 
     static synchronized String token(Context c) {
@@ -187,12 +219,13 @@ final class McBridgeServer {
     /** Synthetic 152-byte MotionSample for MotionLink so iOS auto-rotates to match Minecraft's phone orientation. */
     static byte[] virtualMotionSample() {
         if (!running || !clientConnected || mainForeground) return null;
-        final boolean land = reqLandscape;
+        final int orient = reqOrient;
         final long now = android.os.SystemClock.elapsedRealtimeNanos();
         // Valid bits: Accelerometer (0), Gyro (1), Gravity (3), Linear (4), Rotation (5)
         final int mask = (1 << 0) | (1 << 1) | (1 << 3) | (1 << 4) | (1 << 5);
-        final float gx = land ? 9.80665f : 0f;
-        final float gy = land ? 0f : 9.80665f;
+        final float gx = orient == ORIENT_LANDSCAPE_LEFT ? 9.80665f
+                : (orient == ORIENT_LANDSCAPE_RIGHT ? -9.80665f : 0f);
+        final float gy = orient == ORIENT_PORTRAIT ? 9.80665f : 0f;
         final float gz = 0f;
         ByteBuffer data = ByteBuffer.allocate(152).order(ByteOrder.LITTLE_ENDIAN);
         data.putInt(mask).putInt(3).putLong(now);
@@ -203,9 +236,11 @@ final class McBridgeServer {
         data.putFloat(0f).putFloat(0f).putFloat(0f);
         data.putFloat(gx).putFloat(gy).putFloat(gz);
         data.putFloat(0f).putFloat(0f).putFloat(0f);
-        // CMQuaternion [x, y, z, w]: Portrait upright vs Landscape Left (90 deg CCW)
-        if (land) {
+        // CMQuaternion [x, y, z, w]: Portrait upright, Landscape Left (90 deg CCW), Landscape Right (90 deg CW)
+        if (orient == ORIENT_LANDSCAPE_LEFT) {
             data.putFloat(0.5f).putFloat(-0.5f).putFloat(0.5f).putFloat(0.5f);
+        } else if (orient == ORIENT_LANDSCAPE_RIGHT) {
+            data.putFloat(0.5f).putFloat(0.5f).putFloat(-0.5f).putFloat(0.5f);
         } else {
             data.putFloat(0.70710678f).putFloat(0f).putFloat(0f).putFloat(0.70710678f);
         }
@@ -213,16 +248,20 @@ final class McBridgeServer {
         return data.array();
     }
 
-    private static void applyStreamState(int w, int h, int fps, boolean audio, boolean landscape, boolean mcCamera) {
+    private static void applyStreamState(int w, int h, int fps, boolean audio, int orient,
+                                         boolean mcCamera, boolean micReal, boolean micGame) {
         synchronized (LOCK) {
             reqW = w;
             reqH = h;
             reqFps = fps;
             reqAudio = audio;
-            reqLandscape = landscape;
+            reqOrient = orient;
             reqMcCamera = mcCamera;
+            reqMicReal = micReal;
+            reqMicGame = micGame;
             reconcileStreamLocked();
         }
+        MicLink.setRouting(micReal, micGame);
         if (isVirtualCameraActive()) {
             CameraLink.onBridgeVirtualCameraReady();
         }
@@ -246,8 +285,13 @@ final class McBridgeServer {
     }
 
     static void start(Context c) {
+        Context app = c.getApplicationContext();
+        reqMicReal = isMicRealEnabled(app);
+        reqMicGame = isMicGameEnabled(app);
+        MicLink.setRouting(reqMicReal, reqMicGame);
+        MicLink.setBridgeBackground(app, true);
         synchronized (LOCK) {
-            appContext = c.getApplicationContext();
+            appContext = app;
             if (running) return;
             running = true;
             acceptThread = new Thread(McBridgeServer::acceptLoop, "mc-bridge-accept");
@@ -258,6 +302,7 @@ final class McBridgeServer {
     static void stop() {
         ServerSocket ss;
         Socket cl;
+        Context app;
         synchronized (LOCK) {
             running = false;
             clientConnected = false;
@@ -267,7 +312,10 @@ final class McBridgeServer {
             server = null;
             cl = activeClient;
             activeClient = null;
+            app = appContext;
         }
+        MicLink.clearGameAudio();
+        MicLink.setBridgeBackground(app, false);
         activeW = activeH = activeFps = 0;
         DisplayLink.setBridgeConfig(false, 0, 0, 0);
         synchronized (STREAM_LOCK) {
@@ -312,7 +360,7 @@ final class McBridgeServer {
                 activeOut = null;
                 activeWriteLock = null;
             }
-            applyStreamState(0, 0, 0, false, false, true);
+            applyStreamState(0, 0, 0, false, ORIENT_PORTRAIT, true, reqMicReal, false);
         }
     }
 
@@ -367,7 +415,7 @@ final class McBridgeServer {
                 activeWriteLock = writeLock;
             }
             clientConnected = true;
-            applyStreamState(320, 692, 30, true, false, true);
+            applyStreamState(320, 692, 30, true, ORIENT_PORTRAIT, true, isMicRealEnabled(appContext), isMicGameEnabled(appContext));
             int curCamMode = CameraLink.activeMode();
             if (curCamMode != 0) {
                 onIosCameraModeChanged(curCamMode);
@@ -392,10 +440,21 @@ final class McBridgeServer {
                     int fps = b.getShort() & 0xFFFF;
                     int flags = b.getShort() & 0xFFFF;
                     b.getInt();   // reserved
+                    int orient = (flags & CFG_FLAG_LANDSCAPE_RIGHT) != 0 ? ORIENT_LANDSCAPE_RIGHT
+                            : ((flags & CFG_FLAG_LANDSCAPE) != 0 ? ORIENT_LANDSCAPE_LEFT : ORIENT_PORTRAIT);
+                    boolean mReal = (flags & CFG_FLAG_MIC_REAL) != 0;
+                    boolean mGame = (flags & CFG_FLAG_MIC_GAME) != 0;
+                    if (appContext != null) {
+                        appContext.getSharedPreferences("panel", Context.MODE_PRIVATE).edit()
+                                .putBoolean(PREF_MIC_REAL, mReal)
+                                .putBoolean(PREF_MIC_GAME, mGame)
+                                .apply();
+                    }
                     applyStreamState(rw, rh, fps,
                             (flags & CFG_FLAG_AUDIO) != 0,
-                            (flags & CFG_FLAG_LANDSCAPE) != 0,
-                            (flags & CFG_FLAG_MC_CAMERA) != 0);
+                            orient,
+                            (flags & CFG_FLAG_MC_CAMERA) != 0,
+                            mReal, mGame);
                 } else if (pktMagic == MAGIC_TOUCH) {
                     in.readFully(body16);
                     panelRelay.sendTimedPacket(MAGIC_TOUCH, body16);
@@ -433,6 +492,17 @@ final class McBridgeServer {
                     byte[] nv12 = new byte[clen];
                     in.readFully(nv12);
                     CameraLink.pushVirtualFrame(cw, ch, nv12);
+                } else if (pktMagic == MAGIC_MIC_PCM) {
+                    byte[] lenBytes = new byte[4];
+                    in.readFully(lenBytes);
+                    int mlen = ByteBuffer.wrap(lenBytes).order(ByteOrder.LITTLE_ENDIAN).getInt();
+                    if (mlen <= 0 || mlen > 16384 || (mlen & 1) != 0) {
+                        Log.w(TAG, "invalid mic pcm len=" + mlen);
+                        break;
+                    }
+                    byte[] pcm = new byte[mlen];
+                    in.readFully(pcm);
+                    MicLink.pushGameAudio(pcm, mlen);
                 } else {
                     Log.w(TAG, "unknown bridge packet: 0x" + Integer.toHexString(pktMagic));
                     break;
@@ -446,7 +516,9 @@ final class McBridgeServer {
                 activeOut = null;
                 activeWriteLock = null;
             }
-            applyStreamState(0, 0, 0, false, false, true);
+            MicLink.clearGameAudio();
+            boolean savedReal = appContext == null || isMicRealEnabled(appContext);
+            applyStreamState(0, 0, 0, false, ORIENT_PORTRAIT, true, savedReal, false);
             panelRelay.close();
             closeQuiet(s);
             if (frameSender != null) {

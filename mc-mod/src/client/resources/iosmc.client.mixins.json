@@ -5,7 +5,9 @@
   "client": [
     "GameRendererMixin",
     "CameraMixin",
-    "BipedEntityModelMixin"
+    "BipedEntityModelMixin",
+    "StaticSoundMixin",
+    "SourceMixin"
   ],
   "injectors": {
     "defaultRequire": 1

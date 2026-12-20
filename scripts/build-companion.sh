@@ -225,19 +225,34 @@ replace_exact(
     "DisplayLink.java bridge natives",
 )
 
-# 4. Patch BackgroundService.java to keep McBridgeServer alive in background
+# 4. Patch BackgroundService.java to keep McBridgeServer & MicLink alive in background (with microphone FGS type on API 34+)
 bg_java = work / "app/src/dev/idroid/panel/BackgroundService.java"
 replace_exact(
     bg_java,
     "        startForeground(NOTIFICATION, n);\n        // Not restarted by the system: a new process has no system running until a boot.",
-    "        startForeground(NOTIFICATION, n);\n        McBridgeServer.syncWithPreference(this);\n        // Not restarted by the system: a new process has no system running until a boot.",
-    "BackgroundService.java start bridge",
+    """        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            int fgsType = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+            if (MicLink.enabled(this)) {
+                fgsType |= android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+            }
+            try {
+                startForeground(NOTIFICATION, n, fgsType);
+            } catch (SecurityException e) {
+                Log.w("iDroid", "microphone FGS denied, falling back to specialUse", e);
+                startForeground(NOTIFICATION, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            }
+        } else {
+            startForeground(NOTIFICATION, n);
+        }
+        McBridgeServer.syncWithPreference(this);
+        // Not restarted by the system: a new process has no system running until a boot.""",
+    "BackgroundService.java start bridge + mic FGS",
 )
 replace_exact(
     bg_java,
     "    @Override\n    public void onDestroy() {\n        if (running == this) running = null;\n        super.onDestroy();\n    }",
-    "    @Override\n    public void onDestroy() {\n        McBridgeServer.stop();\n        if (running == this) running = null;\n        super.onDestroy();\n    }",
-    "BackgroundService.java stop bridge",
+    "    @Override\n    public void onDestroy() {\n        MicLink.setBridgeBackground(this, false);\n        McBridgeServer.stop();\n        if (running == this) running = null;\n        super.onDestroy();\n    }",
+    "BackgroundService.java stop bridge + mic",
 )
 
 # 4b. Patch MainActivity.java so background bridge AudioLink yields cleanly when Companion is foregrounded
@@ -291,6 +306,14 @@ replace_exact(
                         McBridgeServer.setEnabled(this, checked);
                         button.post(this::render);
                     });
+            ui.switchRow(mcGroup, "Real Mic in Minecraft",
+                    "Keep Android microphone active in background while playing Minecraft",
+                    McBridgeServer.isMicRealEnabled(this),
+                    (button, checked) -> McBridgeServer.setMicRealEnabled(this, checked));
+            ui.switchRow(mcGroup, "Mix Minecraft Game Audio into Mic",
+                    "Stream in-game Minecraft SFX & music into iOS microphone input",
+                    McBridgeServer.isMicGameEnabled(this),
+                    (button, checked) -> McBridgeServer.setMicGameEnabled(this, checked));
             String tok = McBridgeServer.token(this);
             row(mcGroup, "Copy Pairing Token", tok.substring(0, 8) + "…" + tok.substring(24) + " · Tap to copy", v -> {
                 McBridgeServer.copyTokenToClipboard(this);
@@ -521,9 +544,10 @@ replace_exact(
     "UpdateCheck.java disable auto-check",
 )
 
-# 7. Replace BootAnimation & launcher icons with original non-iDroid artwork
+# 7. Replace BootAnimation, MicLink & launcher icons with iOS-MC implementations
 shutil.copy2(comp / "java/BootAnimation.java", work / "app/src/dev/idroid/panel/BootAnimation.java")
 shutil.copy2(comp / "java/McBridgeServer.java", work / "app/src/dev/idroid/panel/McBridgeServer.java")
+shutil.copy2(comp / "java/MicLink.java", work / "app/src/dev/idroid/panel/MicLink.java")
 shutil.copy2(comp / "res/drawable/ic_launcher_foreground.xml", work / "app/res/drawable/ic_launcher_foreground.xml")
 shutil.copy2(comp / "res/drawable/ic_launcher_monochrome.xml", work / "app/res/drawable/ic_launcher_monochrome.xml")
 
@@ -545,6 +569,18 @@ for cf in [work / "app/jni/display.c", work / "app/jni/video.c"]:
     cf.write_text(txt, encoding="utf-8")
 
 manifest = work / "app/AndroidManifest.xml"
+replace_exact(
+    manifest,
+    '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />',
+    '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />',
+    "AndroidManifest FOREGROUND_SERVICE_MICROPHONE",
+)
+replace_exact(
+    manifest,
+    '        <service\n            android:name=".BackgroundService"\n            android:exported="false"\n            android:foregroundServiceType="specialUse">',
+    '        <service\n            android:name=".BackgroundService"\n            android:exported="false"\n            android:foregroundServiceType="specialUse|microphone">',
+    "AndroidManifest BackgroundService microphone FGS type",
+)
 mtxt = manifest.read_text(encoding="utf-8")
 mtxt = mtxt.replace("dev.idroid.panel", pkg)
 mtxt = mtxt.replace('android:label="iDroid"', f'android:label="{app_name}"')

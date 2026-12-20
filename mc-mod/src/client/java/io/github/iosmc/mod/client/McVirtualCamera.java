@@ -96,7 +96,9 @@ public final class McVirtualCamera {
             return;
         }
 
-        final boolean land = config.landscape;
+        final int orient = config.orientation;
+        final boolean land = orient != BridgeProtocol.ORIENT_PORTRAIT;
+        final boolean landRight = orient == BridgeProtocol.ORIENT_LANDSCAPE_RIGHT;
         final int dstW = land ? SENSOR_W : SENSOR_H;
         final int dstH = land ? SENSOR_H : SENSOR_W;
 
@@ -136,11 +138,11 @@ public final class McVirtualCamera {
 
         lastCaptureNs = System.nanoTime();
         final boolean isFront = (mode == BridgeProtocol.CAM_MODE_FRONT);
-        final int camFlags = (isFront ? 1 : 0) | (land ? 2 : 0);
+        final int camFlags = (isFront ? 1 : 0) | (land ? 2 : 0) | (landRight ? 4 : 0);
         encoder.execute(() -> {
             try {
                 if (land) {
-                    rgbaLandscapeToNv12(rgbaCopy, nv12Out);
+                    rgbaLandscapeToNv12(rgbaCopy, nv12Out, landRight);
                 } else {
                     rgbaPortraitToSensorNv12(rgbaCopy, nv12Out);
                 }
@@ -193,18 +195,19 @@ public final class McVirtualCamera {
         }
     }
 
-    private static void rgbaLandscapeToNv12(byte[] rgba, byte[] nv12) {
+    private static void rgbaLandscapeToNv12(byte[] rgba, byte[] nv12, boolean rotate180) {
         final int w = SENSOR_W;
         final int h = SENSOR_H;
         final int uvBase = w * h;
         for (int ry = 0; ry < h; ry++) {
-            final int glY = (h - 1) - ry;
+            final int glY = rotate180 ? ry : ((h - 1) - ry);
             final int srcRow = glY * w * 4;
             final int yRow = ry * w;
             final boolean doUvRow = (ry & 1) == 0;
             final int uvRow = uvBase + (ry >> 1) * w;
             for (int rx = 0; rx < w; rx++) {
-                final int idx = srcRow + (rx << 2);
+                final int srcX = rotate180 ? ((w - 1) - rx) : rx;
+                final int idx = srcRow + (srcX << 2);
                 final int r = rgba[idx] & 0xFF;
                 final int g = rgba[idx + 1] & 0xFF;
                 final int b = rgba[idx + 2] & 0xFF;

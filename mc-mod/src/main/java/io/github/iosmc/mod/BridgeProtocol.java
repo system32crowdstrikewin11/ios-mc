@@ -22,6 +22,7 @@ public final class BridgeProtocol {
     public static final int MAGIC_PING        = 0x4950434D; // 'MCPI'
     public static final int MAGIC_PONG        = 0x4F50434D; // 'MCPO'
     public static final int MAGIC_AUDIO       = 0x5541434D; // 'MCAU' (Companion -> MC PCM16)
+    public static final int MAGIC_MIC_PCM     = 0x434D434D; // 'MCMC' (MC -> Companion 48kHz mono PCM16)
     public static final int MAGIC_CAM_STATE   = 0x5343434D; // 'MCCS' (Companion -> MC)
     public static final int MAGIC_CAM_FRAME   = 0x4643434D; // 'MCCF' (MC -> Companion)
     public static final int MAGIC_TOUCH       = 0x43544449; // 'IDTC'
@@ -56,9 +57,16 @@ public final class BridgeProtocol {
     public static final int GP_RIGHT  = 1 << 15;
     public static final int GP_MENU   = 1 << 16;
 
-    public static final int CFG_FLAG_AUDIO     = 1 << 0;
-    public static final int CFG_FLAG_LANDSCAPE = 1 << 1;
-    public static final int CFG_FLAG_MC_CAMERA = 1 << 2;
+    public static final int CFG_FLAG_AUDIO           = 1 << 0;
+    public static final int CFG_FLAG_LANDSCAPE       = 1 << 1;
+    public static final int CFG_FLAG_MC_CAMERA       = 1 << 2;
+    public static final int CFG_FLAG_LANDSCAPE_RIGHT = 1 << 3;
+    public static final int CFG_FLAG_MIC_REAL        = 1 << 4;
+    public static final int CFG_FLAG_MIC_GAME        = 1 << 5;
+
+    public static final int ORIENT_PORTRAIT        = 0;
+    public static final int ORIENT_LANDSCAPE_LEFT  = 1;
+    public static final int ORIENT_LANDSCAPE_RIGHT = 2;
 
     public static final int FRAME_FLAG_GPU     = 1 << 0;
     public static final int FRAME_FLAG_UPRIGHT = 1 << 1;
@@ -91,6 +99,20 @@ public final class BridgeProtocol {
                 .putShort((short) PROTOCOL_VERSION)
                 .putShort((short) tok.length)
                 .put(tok);
+        return buf.array();
+    }
+
+    public static int orientationFlags(int orientation) {
+        if (orientation == ORIENT_LANDSCAPE_LEFT) return CFG_FLAG_LANDSCAPE;
+        if (orientation == ORIENT_LANDSCAPE_RIGHT) return CFG_FLAG_LANDSCAPE_RIGHT;
+        return 0;
+    }
+
+    public static byte[] encodeMicPcm(byte[] pcm16le, int len) {
+        int n = Math.max(0, Math.min(len, pcm16le == null ? 0 : pcm16le.length));
+        ByteBuffer buf = ByteBuffer.allocate(8 + n).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(MAGIC_MIC_PCM).putInt(n);
+        if (n > 0) buf.put(pcm16le, 0, n);
         return buf.array();
     }
 

@@ -103,6 +103,12 @@ jobs:
               )
               assert "method_17087" in bm_out or refmaps, "FAIL: BipedEntityModelMixin setAngles not remapped!"
               print("OK: BipedEntityModelMixin remapped")
+              src_out = subprocess.check_output(
+                  ["javap", "-v", "-cp", jar, "io.github.iosmc.mod.client.mixin.SourceMixin"],
+                  text=True,
+              )
+              assert "iosmc$onPlay" in src_out, "FAIL: SourceMixin missing from JAR!"
+              print("OK: SourceMixin verified")
               if "method_3188" in out:
                   print("OK: GameRendererMixin remapped directly to Intermediary method_3188")
               elif refmaps:

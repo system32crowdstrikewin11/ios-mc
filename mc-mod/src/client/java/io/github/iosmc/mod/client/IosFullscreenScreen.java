@@ -72,7 +72,7 @@ public final class IosFullscreenScreen extends Screen {
         lastNatW = nw;
         lastNatH = nh;
         float nativeAspect = (nw > 0 && nh > 0) ? ((float) nw / (float) nh) : ASPECT;
-        float targetAspect = config.landscape ? (1f / nativeAspect) : nativeAspect;
+        float targetAspect = config.isLandscape() ? (1f / nativeAspect) : nativeAspect;
         scrH = availH;
         scrW = Math.round(scrH * targetAspect);
         if (scrW > availW) {
@@ -123,11 +123,12 @@ public final class IosFullscreenScreen extends Screen {
 
         // Left-side compact quick settings below status readout
         int leftX = 8;
-        int ly = Math.max(72, this.height - (gap * 6) - 6);
+        int lGap = 20;
+        int ly = Math.max(70, this.height - (lGap * 7) - 4);
         padBtn = addDrawableChild(ButtonWidget.builder(
                 Text.literal(padMode ? "Play: Pad ON" : "Play: Touch"), b -> togglePadMode())
                 .dimensions(leftX, ly, btnW, btnH).build());
-        ly += gap;
+        ly += lGap;
         colorBtn = addDrawableChild(ButtonWidget.builder(
                 Text.literal("Finish: " + config.resolvedColor().displayName), b -> {
                     IosPhoneColor next = config.resolvedColor().next();
@@ -135,19 +136,33 @@ public final class IosFullscreenScreen extends Screen {
                     config.save();
                     b.setMessage(Text.literal("Finish: " + next.displayName));
                 }).dimensions(leftX, ly, btnW, btnH).build());
-        ly += gap;
+        ly += lGap;
         audioBtn = addDrawableChild(ButtonWidget.builder(
-                Text.literal("Audio: " + (config.bridgeAudio ? "On" : "Mute")), b -> {
+                Text.literal("Spkr: " + (config.bridgeAudio ? "On" : "Mute")), b -> {
                     config.bridgeAudio = !config.bridgeAudio;
                     config.save();
-                    b.setMessage(Text.literal("Audio: " + (config.bridgeAudio ? "On" : "Mute")));
+                    b.setMessage(Text.literal("Spkr: " + (config.bridgeAudio ? "On" : "Mute")));
                 }).dimensions(leftX, ly, btnW, btnH).build());
-        ly += gap;
+        ly += lGap;
+        addDrawableChild(ButtonWidget.builder(
+                Text.literal("Mic: " + (config.micReal ? "On" : "Mute")), b -> {
+                    config.micReal = !config.micReal;
+                    config.save();
+                    b.setMessage(Text.literal("Mic: " + (config.micReal ? "On" : "Mute")));
+                }).dimensions(leftX, ly, btnW, btnH).build());
+        ly += lGap;
+        addDrawableChild(ButtonWidget.builder(
+                Text.literal("GameMic: " + (config.micGameAudio ? "On" : "Off")), b -> {
+                    config.micGameAudio = !config.micGameAudio;
+                    config.save();
+                    b.setMessage(Text.literal("GameMic: " + (config.micGameAudio ? "On" : "Off")));
+                }).dimensions(leftX, ly, btnW, btnH).build());
+        ly += lGap;
         rotateBtn = addDrawableChild(ButtonWidget.builder(
-                Text.literal(config.landscape ? "Orient: Land" : "Orient: Port"), b -> toggleLandscape())
+                Text.literal("Orient: " + config.orientationShortLabel()), b -> toggleLandscape())
                 .dimensions(leftX, ly, btnW, btnH).build());
-        ly += gap;
-        addDrawableChild(ButtonWidget.builder(Text.literal("Paste Token"), b -> {
+        ly += lGap;
+        addDrawableChild(ButtonWidget.builder(Text.literal("Paste"), b -> {
             if (client != null) {
                 String clip = client.keyboard.getClipboard();
                 if (clip != null && !clip.trim().isEmpty()) {
@@ -156,16 +171,15 @@ public final class IosFullscreenScreen extends Screen {
                     bridge.reconnect();
                 }
             }
-        }).dimensions(leftX, ly, btnW, btnH).build());
-        ly += gap;
+        }).dimensions(leftX, ly, halfW, btnH).build());
         addDrawableChild(ButtonWidget.builder(Text.literal("Flip Y"), b -> {
             config.flipY = !config.flipY;
             config.save();
-        }).dimensions(leftX, ly, btnW, btnH).build());
+        }).dimensions(leftX + halfW + 4, ly, halfW, btnH).build());
     }
 
     private void toggleLandscape() {
-        config.landscape = !config.landscape;
+        config.cycleOrientation();
         config.save();
         this.clearAndInit();
     }
@@ -218,14 +232,14 @@ public final class IosFullscreenScreen extends Screen {
         // Tactile side button nubs outside the aluminum rails
         int btnT = 2;
         int btnColor = color.buttonArgb();
-        if (!config.landscape) {
+        if (config.orientation == BridgeProtocol.ORIENT_PORTRAIT) {
             int leftEdge = scrX - railPad - btnT;
             int rightEdge = scrX + scrW + railPad;
             context.fill(leftEdge, scrY + Math.round(scrH * 0.17f), leftEdge + btnT, scrY + Math.round(scrH * 0.21f), btnColor);
             context.fill(leftEdge, scrY + Math.round(scrH * 0.25f), leftEdge + btnT, scrY + Math.round(scrH * 0.33f), btnColor);
             context.fill(leftEdge, scrY + Math.round(scrH * 0.35f), leftEdge + btnT, scrY + Math.round(scrH * 0.43f), btnColor);
             context.fill(rightEdge, scrY + Math.round(scrH * 0.27f), rightEdge + btnT, scrY + Math.round(scrH * 0.39f), btnColor);
-        } else {
+        } else if (config.orientation == BridgeProtocol.ORIENT_LANDSCAPE_LEFT) {
             // Landscape Left (notch on left): volume/mute on bottom rail, power on top rail
             int botEdge = scrY + scrH + railPad;
             int topEdge = scrY - railPad - btnT;
@@ -233,6 +247,14 @@ public final class IosFullscreenScreen extends Screen {
             context.fill(scrX + Math.round(scrW * 0.25f), botEdge, scrX + Math.round(scrW * 0.33f), botEdge + btnT, btnColor);
             context.fill(scrX + Math.round(scrW * 0.35f), botEdge, scrX + Math.round(scrW * 0.43f), botEdge + btnT, btnColor);
             context.fill(scrX + Math.round(scrW * 0.27f), topEdge, scrX + Math.round(scrW * 0.39f), topEdge + btnT, btnColor);
+        } else {
+            // Landscape Right (notch on right): volume/mute on top rail, power on bottom rail
+            int botEdge = scrY + scrH + railPad;
+            int topEdge = scrY - railPad - btnT;
+            context.fill(scrX + Math.round(scrW * 0.79f), topEdge, scrX + Math.round(scrW * 0.83f), topEdge + btnT, btnColor);
+            context.fill(scrX + Math.round(scrW * 0.67f), topEdge, scrX + Math.round(scrW * 0.75f), topEdge + btnT, btnColor);
+            context.fill(scrX + Math.round(scrW * 0.57f), topEdge, scrX + Math.round(scrW * 0.65f), topEdge + btnT, btnColor);
+            context.fill(scrX + Math.round(scrW * 0.61f), botEdge, scrX + Math.round(scrW * 0.73f), botEdge + btnT, btnColor);
         }
 
         // Outer anodized aluminum chassis + inner black OLED glass bezel (rounded iPhone 14 profile)
@@ -244,12 +266,14 @@ public final class IosFullscreenScreen extends Screen {
         // Live alpha-blended rounded iOS display + iPhone 14 notch
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
-        if (!config.landscape) {
+        if (!config.isLandscape()) {
             context.drawTexture(texture.id(), scrX, scrY, 0f, 0f, scrW, scrH, scrW, scrH);
         } else {
             context.getMatrices().push();
             context.getMatrices().translate(scrX + scrW * 0.5f, scrY + scrH * 0.5f, 0f);
-            context.getMatrices().multiply(RotationAxis.NEGATIVE_Z.rotationDegrees(90f));
+            context.getMatrices().multiply(config.isLandscapeRight()
+                    ? RotationAxis.POSITIVE_Z.rotationDegrees(90f)
+                    : RotationAxis.NEGATIVE_Z.rotationDegrees(90f));
             context.drawTexture(texture.id(), -scrH / 2, -scrW / 2, 0f, 0f, scrH, scrW, scrH, scrW);
             context.getMatrices().pop();
         }
@@ -302,11 +326,15 @@ public final class IosFullscreenScreen extends Screen {
     }
 
     private float visualToIosX(float vx, float vy) {
-        return config.landscape ? BridgeProtocol.clamp01(1f - vy) : BridgeProtocol.clamp01(vx);
+        if (config.orientation == BridgeProtocol.ORIENT_LANDSCAPE_LEFT) return BridgeProtocol.clamp01(1f - vy);
+        if (config.orientation == BridgeProtocol.ORIENT_LANDSCAPE_RIGHT) return BridgeProtocol.clamp01(vy);
+        return BridgeProtocol.clamp01(vx);
     }
 
     private float visualToIosY(float vx, float vy) {
-        return config.landscape ? BridgeProtocol.clamp01(vx) : BridgeProtocol.clamp01(vy);
+        if (config.orientation == BridgeProtocol.ORIENT_LANDSCAPE_LEFT) return BridgeProtocol.clamp01(vx);
+        if (config.orientation == BridgeProtocol.ORIENT_LANDSCAPE_RIGHT) return BridgeProtocol.clamp01(1f - vx);
+        return BridgeProtocol.clamp01(vy);
     }
 
     private void sendVisualTouch(int action, float vx, float vy) {

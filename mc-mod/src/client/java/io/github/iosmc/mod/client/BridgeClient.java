@@ -156,10 +156,18 @@ public final class BridgeClient {
         pendingCamPacket = BridgeProtocol.encodeCameraFrame(width, height, flags, nv12);
     }
 
-    public void requestStream(int w, int h, int fps, boolean audio, boolean landscape, boolean mcCamera) {
+    public void sendMicPcm(byte[] pcm16le, int len) {
+        if (!connected || len <= 0 || sendQueue.size() >= 48) return;
+        sendQueue.offer(BridgeProtocol.encodeMicPcm(pcm16le, len));
+    }
+
+    public void requestStream(int w, int h, int fps, boolean audio, int orientation,
+                              boolean mcCamera, boolean micReal, boolean micGame) {
         int flags = (audio ? BridgeProtocol.CFG_FLAG_AUDIO : 0)
-                | (landscape ? BridgeProtocol.CFG_FLAG_LANDSCAPE : 0)
-                | (mcCamera ? BridgeProtocol.CFG_FLAG_MC_CAMERA : 0);
+                | BridgeProtocol.orientationFlags(orientation)
+                | (mcCamera ? BridgeProtocol.CFG_FLAG_MC_CAMERA : 0)
+                | (micReal ? BridgeProtocol.CFG_FLAG_MIC_REAL : 0)
+                | (micGame ? BridgeProtocol.CFG_FLAG_MIC_GAME : 0);
         if (w == wantW && h == wantH && fps == wantFps && flags == wantFlags) return;
         wantW = w;
         wantH = h;

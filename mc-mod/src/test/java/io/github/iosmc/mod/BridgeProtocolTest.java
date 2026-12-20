@@ -84,4 +84,20 @@ class BridgeProtocolTest {
         }
         assertEquals(IosPhoneColor.PURPLE, cur);
     }
+
+    @Test
+    void orientationAndMicFlagsEncodeCleanly() {
+        assertEquals(0, BridgeProtocol.orientationFlags(BridgeProtocol.ORIENT_PORTRAIT));
+        assertEquals(BridgeProtocol.CFG_FLAG_LANDSCAPE, BridgeProtocol.orientationFlags(BridgeProtocol.ORIENT_LANDSCAPE_LEFT));
+        assertEquals(BridgeProtocol.CFG_FLAG_LANDSCAPE_RIGHT, BridgeProtocol.orientationFlags(BridgeProtocol.ORIENT_LANDSCAPE_RIGHT));
+
+        byte[] pcm = new byte[]{1, 2, 3, 4};
+        byte[] pkt = BridgeProtocol.encodeMicPcm(pcm, 4);
+        assertEquals(12, pkt.length);
+        ByteBuffer b = ByteBuffer.wrap(pkt).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals(BridgeProtocol.MAGIC_MIC_PCM, b.getInt());
+        assertEquals(4, b.getInt());
+        assertEquals(1, b.get());
+        assertEquals(2, b.get());
+    }
 }

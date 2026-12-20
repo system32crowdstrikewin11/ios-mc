@@ -4,6 +4,7 @@ package io.github.iosmc.mod.client;
 
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import io.github.iosmc.mod.BridgeProtocol;
 import io.github.iosmc.mod.IosMcMod;
 import io.github.iosmc.mod.IosPhoneColor;
 import io.github.iosmc.mod.IosPhoneItem;
@@ -26,6 +27,7 @@ public final class IosMcClientMod implements ClientModInitializer {
     private static IosScreenTexture screenTexture;
     private static McVirtualCamera virtualCamera;
     private static IosAudioPlayer audioPlayer;
+    private static McGameAudioCapturer gameAudioCapturer;
 
     private static KeyBinding openFullscreenKey;
     private static KeyBinding homeKey;
@@ -38,6 +40,8 @@ public final class IosMcClientMod implements ClientModInitializer {
         virtualCamera = new McVirtualCamera(bridge, config);
         virtualCamera.register();
         audioPlayer = new IosAudioPlayer();
+        gameAudioCapturer = new McGameAudioCapturer(bridge, config);
+        gameAudioCapturer.start();
 
         IosPhoneItem.clientOpenScreenHook = IosMcClientMod::openFullscreen;
         BuiltinItemRendererRegistry.INSTANCE.register(
@@ -68,15 +72,18 @@ public final class IosMcClientMod implements ClientModInitializer {
                 int reqH = (natW > 0 && natH > 0)
                         ? (Math.max(160, Math.round(reqW * (float) natH / (float) natW) + 1) & ~1)
                         : config.fullscreenHeight;
-                bridge.requestStream(reqW, reqH, config.fullscreenFps, config.bridgeAudio, config.landscape, config.mcCamera);
+                bridge.requestStream(reqW, reqH, config.fullscreenFps, config.bridgeAudio,
+                        config.orientation, config.mcCamera, config.micReal, config.micGameAudio);
             } else if (handheld) {
                 int reqW = config.handheldWidth;
                 int reqH = (natW > 0 && natH > 0)
                         ? (Math.max(128, Math.round(reqW * (float) natH / (float) natW) + 1) & ~1)
                         : config.handheldHeight;
-                bridge.requestStream(reqW, reqH, config.handheldFps, config.bridgeAudio, config.landscape, config.mcCamera);
+                bridge.requestStream(reqW, reqH, config.handheldFps, config.bridgeAudio,
+                        config.orientation, config.mcCamera, config.micReal, config.micGameAudio);
             } else {
-                bridge.requestStream(0, 0, 0, false, config.landscape, config.mcCamera);
+                bridge.requestStream(0, 0, 0, false,
+                        config.orientation, config.mcCamera, config.micReal, config.micGameAudio);
             }
             audioPlayer.tick(bridge, config.bridgeAudio);
 
@@ -170,13 +177,61 @@ public final class IosMcClientMod implements ClientModInitializer {
                                     ctx.getSource().sendFeedback(Text.literal("[iOS-MC] Virtual Minecraft Camera: " + (config.mcCamera ? "ON (In-Game World)" : "OFF (Hardware)")));
                                     return 1;
                                 }))
-                        .then(ClientCommandManager.literal("rotate")
+                        .then(ClientCommandManager.literal("mic")
                                 .executes(ctx -> {
-                                    config.landscape = !config.landscape;
+                                    config.micReal = !config.micReal;
                                     config.save();
-                                    ctx.getSource().sendFeedback(Text.literal("[iOS-MC] iPhone orientation: " + (config.landscape ? "Landscape" : "Portrait")));
+                                    ctx.getSource().sendFeedback(Text.literal("[iOS-MC] Mic input -> " + config.micModeSummary()));
+                                    return 1;
+                                })
+                                .then(ClientCommandManager.argument("mode", StringArgumentType.word())
+                                        .executes(ctx -> {
+                                            String m = StringArgumentType.getString(ctx, "mode").trim().toLowerCase();
+                                            switch (m) {
+                                                case "real" -> { config.micReal = true; config.micGameAudio = false; }
+                                                case "game" -> { config.micReal = false; config.micGameAudio = true; }
+                                                case "both" -> { config.micReal = true; config.micGameAudio = true; }
+                                                case "mute", "off" -> { config.micReal = false; config.micGameAudio = false; }
+                                                default -> {
+                                                    ctx.getSource().sendError(Text.literal("[iOS-MC] Modes: real | game | both | mute"));
+                                                    return 0;
+                                                }
+                                            }
+                                            config.save();
+                                            ctx.getSource().sendFeedback(Text.literal("[iOS-MC] Mic input -> " + config.micModeSummary()));
+                                            return 1;
+                                        })))
+                        .then(ClientCommandManager.literal("gamemic")
+                                .executes(ctx -> {
+                                    config.micGameAudio = !config.micGameAudio;
+                                    config.save();
+                                    ctx.getSource().sendFeedback(Text.literal("[iOS-MC] Minecraft game audio -> mic: "
+                                            + (config.micGameAudio ? "ON" : "OFF") + " (" + config.micModeSummary() + ")"));
                                     return 1;
                                 }))
+                        .then(ClientCommandManager.literal("rotate")
+                                .executes(ctx -> {
+                                    config.cycleOrientation();
+                                    config.save();
+                                    ctx.getSource().sendFeedback(Text.literal("[iOS-MC] iPhone orientation: " + config.orientationLongName()));
+                                    return 1;
+                                })
+                                .then(ClientCommandManager.argument("side", StringArgumentType.word())
+                                        .executes(ctx -> {
+                                            String s = StringArgumentType.getString(ctx, "side").trim().toLowerCase();
+                                            switch (s) {
+                                                case "portrait", "port" -> config.orientation = BridgeProtocol.ORIENT_PORTRAIT;
+                                                case "left", "l", "landl" -> config.orientation = BridgeProtocol.ORIENT_LANDSCAPE_LEFT;
+                                                case "right", "r", "landr" -> config.orientation = BridgeProtocol.ORIENT_LANDSCAPE_RIGHT;
+                                                default -> {
+                                                    ctx.getSource().sendError(Text.literal("[iOS-MC] Sides: portrait | left | right"));
+                                                    return 0;
+                                                }
+                                            }
+                                            config.save();
+                                            ctx.getSource().sendFeedback(Text.literal("[iOS-MC] iPhone orientation: " + config.orientationLongName()));
+                                            return 1;
+                                        })))
                         .then(ClientCommandManager.literal("fps")
                                 .then(ClientCommandManager.argument("handheld", IntegerArgumentType.integer(5, 60))
                                         .then(ClientCommandManager.argument("fullscreen", IntegerArgumentType.integer(10, 60))
@@ -205,6 +260,8 @@ public final class IosMcClientMod implements ClientModInitializer {
                                     "[iOS-MC] " + bridge.status()
                                             + " | finish=" + config.resolvedColor().displayName
                                             + " | audio=" + (config.bridgeAudio ? "on" : "mute")
+                                            + " | mic=" + config.micModeSummary()
+                                            + " | orient=" + config.orientationShortLabel()
                                             + " | frames=" + bridge.rxFrames()
                                             + " | fps=" + bridge.rxFps()
                                             + " | rtt=" + (bridge.rttMs() >= 0 ? bridge.rttMs() + "ms" : "n/a")
