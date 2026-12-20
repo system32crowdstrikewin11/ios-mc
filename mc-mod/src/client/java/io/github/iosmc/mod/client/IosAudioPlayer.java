@@ -3,7 +3,10 @@
 package io.github.iosmc.mod.client;
 
 import org.lwjgl.openal.AL10;
+import org.lwjgl.openal.ALC10;
 import org.lwjgl.system.MemoryUtil;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.nio.ByteBuffer;
 
@@ -12,19 +15,21 @@ import java.nio.ByteBuffer;
  * foreground OpenAL context, bypassing Android's background AudioFlinger muting.
  */
 public final class IosAudioPlayer {
-    private static final int NUM_BUFFERS = 8;
+    private static final Logger LOG = LoggerFactory.getLogger("iOS-MC");
+    private static final int NUM_BUFFERS = 16;
+    private static final long RETRY_COOLDOWN_NS = 2_000_000_000L;
 
     private int source = 0;
-    private int[] freeBuffers = new int[NUM_BUFFERS];
+    private final int[] freeBuffers = new int[NUM_BUFFERS];
     private int freeCount = 0;
     private boolean initialized = false;
-    private boolean failed = false;
+    private boolean loggedFirstChunk = false;
+    private long nextRetryNs = 0L;
 
     public void tick(BridgeClient bridge, boolean enabled) {
-        if (failed) return;
         if (!enabled || !bridge.isConnected()) {
             bridge.clearAudioQueue();
-            if (initialized && source != 0) {
+            if (initialized && source != 0 && ALC10.alcGetCurrentContext() != 0L && AL10.alIsSource(source)) {
                 if (AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE) == AL10.AL_PLAYING) {
                     AL10.alSourceStop(source);
                 }
@@ -32,12 +37,43 @@ public final class IosAudioPlayer {
             }
             return;
         }
-        if (!initialized && !init()) return;
+
+        // Wait until Minecraft has initialized OpenAL (Oboe Default) on the Render thread
+        if (ALC10.alcGetCurrentContext() == 0L) {
+            bridge.clearAudioQueue();
+            return;
+        }
+
+        // Recover automatically if Minecraft reloaded its sound engine / OpenAL context
+        if (initialized && (source == 0 || !AL10.alIsSource(source))) {
+            initialized = false;
+            source = 0;
+            freeCount = 0;
+            loggedFirstChunk = false;
+        }
+
+        if (!initialized) {
+            long now = System.nanoTime();
+            if (now < nextRetryNs) {
+                bridge.clearAudioQueue();
+                return;
+            }
+            if (!init()) {
+                nextRetryNs = now + RETRY_COOLDOWN_NS;
+                bridge.clearAudioQueue();
+                return;
+            }
+        }
 
         reclaimProcessed();
 
         BridgeClient.AudioChunk chunk;
         while (freeCount > 0 && (chunk = bridge.pollAudioChunk()) != null) {
+            if (!loggedFirstChunk) {
+                loggedFirstChunk = true;
+                LOG.info("IosAudioPlayer playing first iOS audio chunk ({} Hz, {} ch, {} bytes)",
+                        chunk.sampleRate, chunk.channels, chunk.pcm16.length);
+            }
             int bufId = freeBuffers[--freeCount];
             int format = (chunk.channels == 1) ? AL10.AL_FORMAT_MONO16 : AL10.AL_FORMAT_STEREO16;
             ByteBuffer nativeBuf = MemoryUtil.memAlloc(chunk.pcm16.length);
@@ -59,19 +95,26 @@ public final class IosAudioPlayer {
 
     private boolean init() {
         try {
-            source = AL10.alGenSources();
-            if (source == 0) return false;
-            AL10.alSourcei(source, AL10.AL_SOURCE_RELATIVE, AL10.AL_TRUE);
-            AL10.alSource3f(source, AL10.AL_POSITION, 0f, 0f, 0f);
-            AL10.alSourcef(source, AL10.AL_GAIN, 1.0f);
+            AL10.alGetError(); // clear stale error
+            int src = AL10.alGenSources();
+            int err = AL10.alGetError();
+            if (src == 0 || err != AL10.AL_NO_ERROR) {
+                LOG.warn("IosAudioPlayer alGenSources failed (src={}, err=0x{})", src, Integer.toHexString(err));
+                return false;
+            }
+            AL10.alSourcei(src, AL10.AL_SOURCE_RELATIVE, AL10.AL_TRUE);
+            AL10.alSource3f(src, AL10.AL_POSITION, 0f, 0f, 0f);
+            AL10.alSourcef(src, AL10.AL_GAIN, 1.0f);
             for (int i = 0; i < NUM_BUFFERS; i++) {
                 freeBuffers[i] = AL10.alGenBuffers();
             }
+            source = src;
             freeCount = NUM_BUFFERS;
             initialized = true;
+            LOG.info("IosAudioPlayer initialized on OpenAL source={} ({} buffers)", source, NUM_BUFFERS);
             return true;
         } catch (Throwable t) {
-            failed = true;
+            LOG.warn("IosAudioPlayer init deferred: {}", t.toString());
             return false;
         }
     }

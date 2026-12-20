@@ -64,6 +64,9 @@ public final class IosPhoneItemRenderer implements BuiltinItemRendererRegistry.D
     @Override
     public void render(ItemStack stack, ModelTransformationMode mode, MatrixStack matrices,
                        VertexConsumerProvider vertexConsumers, int light, int overlay) {
+        if (McVirtualCamera.isSelfiePass()) {
+            return;
+        }
         matrices.push();
         matrices.translate(0.5f, 0.5f, 0.5f);
 

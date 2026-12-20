@@ -61,10 +61,20 @@ public final class IosMcClientMod implements ClientModInitializer {
             // Adaptive streaming profile: fullscreen -> 640x1384@60; handheld -> 320x692@30; holstered -> paused
             boolean fullscreen = client.currentScreen instanceof IosFullscreenScreen;
             boolean handheld = !fullscreen && holdingPhone(client);
+            int natW = bridge.nativeWidth();
+            int natH = bridge.nativeHeight();
             if (fullscreen) {
-                bridge.requestStream(config.fullscreenWidth, config.fullscreenHeight, config.fullscreenFps, config.bridgeAudio, config.landscape, config.mcCamera);
+                int reqW = config.fullscreenWidth;
+                int reqH = (natW > 0 && natH > 0)
+                        ? (Math.max(160, Math.round(reqW * (float) natH / (float) natW) + 1) & ~1)
+                        : config.fullscreenHeight;
+                bridge.requestStream(reqW, reqH, config.fullscreenFps, config.bridgeAudio, config.landscape, config.mcCamera);
             } else if (handheld) {
-                bridge.requestStream(config.handheldWidth, config.handheldHeight, config.handheldFps, config.bridgeAudio, config.landscape, config.mcCamera);
+                int reqW = config.handheldWidth;
+                int reqH = (natW > 0 && natH > 0)
+                        ? (Math.max(128, Math.round(reqW * (float) natH / (float) natW) + 1) & ~1)
+                        : config.handheldHeight;
+                bridge.requestStream(reqW, reqH, config.handheldFps, config.bridgeAudio, config.landscape, config.mcCamera);
             } else {
                 bridge.requestStream(0, 0, 0, false, config.landscape, config.mcCamera);
             }

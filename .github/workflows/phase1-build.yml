@@ -96,6 +96,12 @@ jobs:
                   ["javap", "-v", "-cp", jar, "io.github.iosmc.mod.client.mixin.GameRendererMixin"],
                   text=True,
               )
+              bm_out = subprocess.check_output(
+                  ["javap", "-v", "-cp", jar, "io.github.iosmc.mod.client.mixin.BipedEntityModelMixin"],
+                  text=True,
+              )
+              assert "method_17087" in bm_out or refmaps, "FAIL: BipedEntityModelMixin setAngles not remapped!"
+              print("OK: BipedEntityModelMixin remapped")
               if "method_3188" in out:
                   print("OK: GameRendererMixin remapped directly to Intermediary method_3188")
               elif refmaps:

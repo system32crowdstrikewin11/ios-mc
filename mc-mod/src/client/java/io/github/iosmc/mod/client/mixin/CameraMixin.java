@@ -17,6 +17,6 @@ public abstract class CameraMixin {
             require = 0
     )
     private float iosmc$armLengthSelfieDistance(float desiredDistance) {
-        return McVirtualCamera.isSelfiePass() ? 1.55f : desiredDistance;
+        return McVirtualCamera.isSelfiePass() ? 1.35f : desiredDistance;
     }
 }

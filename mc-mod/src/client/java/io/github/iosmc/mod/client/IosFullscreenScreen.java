@@ -26,6 +26,7 @@ public final class IosFullscreenScreen extends Screen {
     private final IosMcConfig config;
 
     private int scrX, scrY, scrW, scrH;
+    private int lastNatW, lastNatH;
     private boolean pointerDown;
     private float lastVisualX = 0.5f, lastVisualY = 0.5f;
 
@@ -66,7 +67,12 @@ public final class IosFullscreenScreen extends Screen {
         int availW = Math.max(110, this.width - sideMargin * 2);
         int availH = Math.max(100, this.height - 28);
 
-        float targetAspect = config.landscape ? (1f / ASPECT) : ASPECT;
+        int nw = bridge.nativeWidth();
+        int nh = bridge.nativeHeight();
+        lastNatW = nw;
+        lastNatH = nh;
+        float nativeAspect = (nw > 0 && nh > 0) ? ((float) nw / (float) nh) : ASPECT;
+        float targetAspect = config.landscape ? (1f / nativeAspect) : nativeAspect;
         scrH = availH;
         scrW = Math.round(scrH * targetAspect);
         if (scrW > availW) {
@@ -198,6 +204,7 @@ public final class IosFullscreenScreen extends Screen {
 
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+        if (bridge.nativeWidth() != lastNatW || bridge.nativeHeight() != lastNatH) { this.clearAndInit(); }
         updateSmoothCursor();
         super.render(context, mouseX, mouseY, delta);
 

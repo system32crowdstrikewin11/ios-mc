@@ -614,7 +614,7 @@ final class McBridgeServer {
         }
     }
 
-    /** Reads iOS PCM audio from audio.sock, converts to PCM16, and streams MCAU packets to Minecraft OpenAL. */
+    /** Reads iOS PCM audio from audio.sock, preserves frame alignment, converts to PCM16, and streams MCAU to OpenAL. */
     private static final class BridgeAudioStream {
         private static final int IDAU = 0x55414449;
         private final Context ctx;
@@ -654,17 +654,26 @@ final class McBridgeServer {
                     ByteBuffer h = ByteBuffer.wrap(hdr).order(ByteOrder.LITTLE_ENDIAN);
                     int magic = h.getInt(), rate = h.getInt(), ch = h.getInt(), bits = h.getInt();
                     if (magic != IDAU || (bits != 16 && bits != 32) || ch < 1 || ch > 2 || rate < 8000) {
-                        throw new IOException("bad audio header");
+                        throw new IOException("bad audio header: magic=0x" + Integer.toHexString(magic)
+                                + " rate=" + rate + " ch=" + ch + " bits=" + bits);
                     }
+                    Log.i(TAG, "BridgeAudioStream connected: " + rate + " Hz, " + ch + " ch, " + bits + "-bit");
                     int inFrame = ch * (bits / 8);
                     int chunkFrames = Math.max(128, rate / 50); // ~20 ms
                     byte[] raw = new byte[chunkFrames * inFrame];
                     byte[] pcm16 = new byte[chunkFrames * ch * 2];
+                    int carry = 0;
+                    boolean loggedFirst = false;
                     while (active && running && clientConnected) {
-                        int n = in.read(raw);
+                        int n = in.read(raw, carry, raw.length - carry);
                         if (n <= 0) break;
-                        int usable = n - (n % inFrame);
-                        if (usable <= 0) continue;
+                        int total = carry + n;
+                        int usable = total - (total % inFrame);
+                        int rem = total - usable;
+                        if (usable <= 0) {
+                            carry = rem;
+                            continue;
+                        }
                         int outLen;
                         if (bits == 16) {
                             System.arraycopy(raw, 0, pcm16, 0, usable);
@@ -674,11 +683,19 @@ final class McBridgeServer {
                             ByteBuffer fb = ByteBuffer.wrap(raw, 0, usable).order(ByteOrder.LITTLE_ENDIAN);
                             for (int i = 0; i < samples; i++) {
                                 float f = fb.getFloat();
+                                if (Float.isNaN(f)) f = 0f;
                                 int s = Math.round(Math.max(-1f, Math.min(1f, f)) * 32767f);
                                 pcm16[i * 2] = (byte) (s & 0xFF);
                                 pcm16[i * 2 + 1] = (byte) ((s >> 8) & 0xFF);
                             }
                             outLen = samples * 2;
+                        }
+                        if (rem > 0) System.arraycopy(raw, usable, raw, 0, rem);
+                        carry = rem;
+
+                        if (!loggedFirst) {
+                            loggedFirst = true;
+                            Log.i(TAG, "BridgeAudioStream streaming first MCAU packet (" + outLen + " bytes)");
                         }
                         pktHdrBuf.clear();
                         pktHdrBuf.putInt(MAGIC_AUDIO).putShort((short) rate).putShort((short) ch).putInt(outLen);
@@ -690,6 +707,7 @@ final class McBridgeServer {
                     }
                 } catch (IOException e) {
                     if (!active) break;
+                    Log.d(TAG, "BridgeAudioStream reconnect: " + e.getMessage());
                     try { Thread.sleep(400); } catch (InterruptedException ie) { break; }
                 } finally {
                     sock = null;
@@ -697,7 +715,6 @@ final class McBridgeServer {
             }
         }
     }
-
     private static void closeQuiet(java.io.Closeable c) {
         if (c == null) return;
         try { c.close(); } catch (IOException ignored) {}
