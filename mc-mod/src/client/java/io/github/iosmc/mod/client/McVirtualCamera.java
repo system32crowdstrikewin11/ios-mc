@@ -142,7 +142,7 @@ public final class McVirtualCamera {
         encoder.execute(() -> {
             try {
                 if (land) {
-                    rgbaLandscapeToNv12(rgbaCopy, nv12Out, landRight);
+                    rgbaLandscapeToNv12(rgbaCopy, nv12Out, landRight ^ isFront);
                 } else {
                     rgbaPortraitToSensorNv12(rgbaCopy, nv12Out);
                 }

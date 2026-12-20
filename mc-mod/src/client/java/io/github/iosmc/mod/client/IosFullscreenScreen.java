@@ -121,13 +121,14 @@ public final class IosFullscreenScreen extends Screen {
         addDrawableChild(ButtonWidget.builder(Text.literal("Close"), b -> close())
                 .dimensions(rightX, y, btnW, btnH).build());
 
-        // Left-side compact quick settings below status readout
+        // Left-side compact quick settings kept clear of MojoLauncher's bottom-left GUI button
         int leftX = 8;
-        int lGap = 20;
-        int ly = Math.max(70, this.height - (lGap * 7) - 4);
+        int lBtnH = 17;
+        int lGap = 19;
+        int ly = Math.max(66, this.height - (lGap * 7) - 26);
         padBtn = addDrawableChild(ButtonWidget.builder(
                 Text.literal(padMode ? "Play: Pad ON" : "Play: Touch"), b -> togglePadMode())
-                .dimensions(leftX, ly, btnW, btnH).build());
+                .dimensions(leftX, ly, btnW, lBtnH).build());
         ly += lGap;
         colorBtn = addDrawableChild(ButtonWidget.builder(
                 Text.literal("Finish: " + config.resolvedColor().displayName), b -> {
@@ -135,32 +136,32 @@ public final class IosFullscreenScreen extends Screen {
                     config.phoneColor = next.id;
                     config.save();
                     b.setMessage(Text.literal("Finish: " + next.displayName));
-                }).dimensions(leftX, ly, btnW, btnH).build());
+                }).dimensions(leftX, ly, btnW, lBtnH).build());
         ly += lGap;
         audioBtn = addDrawableChild(ButtonWidget.builder(
                 Text.literal("Spkr: " + (config.bridgeAudio ? "On" : "Mute")), b -> {
                     config.bridgeAudio = !config.bridgeAudio;
                     config.save();
                     b.setMessage(Text.literal("Spkr: " + (config.bridgeAudio ? "On" : "Mute")));
-                }).dimensions(leftX, ly, btnW, btnH).build());
+                }).dimensions(leftX, ly, btnW, lBtnH).build());
         ly += lGap;
         addDrawableChild(ButtonWidget.builder(
                 Text.literal("Mic: " + (config.micReal ? "On" : "Mute")), b -> {
                     config.micReal = !config.micReal;
                     config.save();
                     b.setMessage(Text.literal("Mic: " + (config.micReal ? "On" : "Mute")));
-                }).dimensions(leftX, ly, btnW, btnH).build());
+                }).dimensions(leftX, ly, btnW, lBtnH).build());
         ly += lGap;
         addDrawableChild(ButtonWidget.builder(
                 Text.literal("GameMic: " + (config.micGameAudio ? "On" : "Off")), b -> {
                     config.micGameAudio = !config.micGameAudio;
                     config.save();
                     b.setMessage(Text.literal("GameMic: " + (config.micGameAudio ? "On" : "Off")));
-                }).dimensions(leftX, ly, btnW, btnH).build());
+                }).dimensions(leftX, ly, btnW, lBtnH).build());
         ly += lGap;
         rotateBtn = addDrawableChild(ButtonWidget.builder(
                 Text.literal("Orient: " + config.orientationShortLabel()), b -> toggleLandscape())
-                .dimensions(leftX, ly, btnW, btnH).build());
+                .dimensions(leftX, ly, btnW, lBtnH).build());
         ly += lGap;
         addDrawableChild(ButtonWidget.builder(Text.literal("Paste"), b -> {
             if (client != null) {
@@ -171,11 +172,11 @@ public final class IosFullscreenScreen extends Screen {
                     bridge.reconnect();
                 }
             }
-        }).dimensions(leftX, ly, halfW, btnH).build());
+        }).dimensions(leftX, ly, halfW, lBtnH).build());
         addDrawableChild(ButtonWidget.builder(Text.literal("Flip Y"), b -> {
             config.flipY = !config.flipY;
             config.save();
-        }).dimensions(leftX + halfW + 4, ly, halfW, btnH).build());
+        }).dimensions(leftX + halfW + 4, ly, halfW, lBtnH).build());
     }
 
     private void toggleLandscape() {
@@ -300,9 +301,9 @@ public final class IosFullscreenScreen extends Screen {
         String stats = texture.width() + "x" + texture.height() + " · " + bridge.rxFps() + " fps" + rtt;
         context.drawTextWithShadow(textRenderer, Text.literal(stats), leftX, ty, 0xFFD1D5DB);
         ty += 13;
-        context.drawTextWithShadow(textRenderer, Text.literal("WASD: Cursor · R: Rotate"), leftX, ty, 0xFF9CA3AF);
+        context.drawTextWithShadow(textRenderer, Text.literal("WASD:Move · R:Rot"), leftX, ty, 0xFF9CA3AF);
         ty += 10;
-        context.drawTextWithShadow(textRenderer, Text.literal("Space: Tap · H: Home"), leftX, ty, 0xFF9CA3AF);
+        context.drawTextWithShadow(textRenderer, Text.literal("Space:Tap · H:Home"), leftX, ty, 0xFF9CA3AF);
     }
 
     private void updateSmoothCursor() {
