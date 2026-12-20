@@ -9,8 +9,6 @@ import net.minecraft.util.math.Vec3d;
 import javax.sound.sampled.AudioFormat;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.Iterator;
-import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -237,9 +235,7 @@ public final class McGameAudioCapturer {
             boolean activeAudio = false;
             int mixedVoices = 0;
 
-            Iterator> it = VOICES.entrySet().iterator();
-            while (it.hasNext()) {
-                Voice v = it.next().getValue();
+            for (Voice v : VOICES.values()) {
                 if (!v.playing || v.paused) continue;
 
                 float gain = v.volume * masterVol;
