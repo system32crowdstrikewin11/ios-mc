@@ -246,6 +246,18 @@ replace_exact(
     "MainActivity.java background audio handoff",
 )
 
+# 4c. Patch Device.java for exact stock iPhone 14 390x844pt aspect when bridge is enabled
+device_java = work / "app/src/dev/idroid/panel/Device.java"
+replace_exact(
+    device_java,
+    """        return new PhoneDisplay(points, quality, power != null && power.isPowerSaveMode(),
+                Math.min(w, h), Math.max(w, h));""",
+    """        boolean bridgeStockAspect = McBridgeServer.isEnabled(c);
+        return new PhoneDisplay(points, quality, power != null && power.isPowerSaveMode(),
+                bridgeStockAspect ? 0 : Math.min(w, h), bridgeStockAspect ? 0 : Math.max(w, h));""",
+    "Device.java stock 390x844pt iPhone 14 aspect",
+)
+
 # 5. Patch SettingsActivity.java to expose Minecraft Bridge controls & rebrand title
 settings_java = work / "app/src/dev/idroid/panel/SettingsActivity.java"
 replace_exact(

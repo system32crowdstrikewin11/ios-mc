@@ -43,8 +43,8 @@ public abstract class BipedEntityModelMixin<T extends LivingEntity> {
         float headYawRad = headYaw * ((float) Math.PI / 180f);
 
         ModelPart arm = useRightArm ? this.rightArm : this.leftArm;
-        arm.pitch = -1.42f + headPitchRad * 0.75f;
-        arm.yaw = headYawRad + (useRightArm ? -0.24f : 0.24f);
-        arm.roll = useRightArm ? 0.14f : -0.14f;
+        arm.pitch = -((float) Math.PI / 2f) + headPitchRad;
+        arm.yaw = headYawRad + (useRightArm ? -0.34f : 0.34f);
+        arm.roll = useRightArm ? 0.10f : -0.10f;
     }
 }

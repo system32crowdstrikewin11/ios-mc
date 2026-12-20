@@ -40,7 +40,7 @@ public final class IosPhoneItemRenderer implements BuiltinItemRendererRegistry.D
 
     // Live screen inset on front face (exact 640 / 1384 = 0.4624 aspect, concentric with BODY_R)
     private static final float SCR_H = 0.836f;
-    private static final float SCR_W = SCR_H * (640f / 1384f);
+    private static final float SCR_W = SCR_H * (390f / 844f);
 
     // Precomputed CCW rounded-rectangle loops (even vertex counts for exact quad triangulation)
     private static final float[][] OUTER_LOOP = buildRoundedRect(BODY_W * 0.5f, BODY_H * 0.5f, BODY_R, 6);
