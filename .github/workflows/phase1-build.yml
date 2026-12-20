@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Load upstream pin
         run: |
           source companion/upstream.env
@@ -34,7 +34,7 @@ jobs:
           [ -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ] || yes | "$SDKMANAGER" "platforms;android-37.0" >/dev/null
           echo "ANDROID_NDK=$ANDROID_HOME/ndk/$NDK_VER" >> "$GITHUB_ENV"
       - name: Cache verified upstream iDroid-beta.apk
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/upstream-idroid-beta.apk
           key: upstream-idroid-apk-${{ env.UPSTREAM_APK_SHA256 }}
@@ -44,7 +44,7 @@ jobs:
         run: |
           ./scripts/build-companion.sh
           unzip -l out/iosmc-companion.apk | grep -E 'libidroidpanel\.so|libidroidrelay\.so|libgpuhost\.so|libvulkan_panfrost\.so|classes\.dex'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: iosmc-companion-apk
           path: |
@@ -56,12 +56,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: 8.14.2
           cache-read-only: false
@@ -77,7 +77,38 @@ jobs:
             sleep 20
           done
           ls -lh build/libs/
-      - uses: actions/upload-artifact@v4
+      - name: Verify remapped Fabric Mixin targets
+        run: |
+          MOD_JAR="$(find mc-mod/build/libs -maxdepth 1 -name 'iosmc-fabric-1.21.1-*.jar' ! -name '*-sources.jar' | head -n 1)"
+          echo "Verifying remapped mod JAR: $MOD_JAR"
+          test -n "$MOD_JAR"
+          python3 - "$MOD_JAR" <<'PYEOF'
+          import subprocess, sys, zipfile
+          jar = sys.argv[1]
+          with zipfile.ZipFile(jar) as z:
+              names = z.namelist()
+              assert "iosmc.client.mixins.json" in names, "Missing iosmc.client.mixins.json in remapped JAR"
+              cfg = z.read("iosmc.client.mixins.json").decode("utf-8")
+              print(cfg)
+              refmaps = [n for n in names if n.endswith("refmap.json")]
+              print("Refmaps in JAR:", refmaps)
+              out = subprocess.check_output(
+                  ["javap", "-v", "-cp", jar, "io.github.iosmc.mod.client.mixin.GameRendererMixin"],
+                  text=True,
+              )
+              if "method_3188" in out:
+                  print("OK: GameRendererMixin remapped directly to Intermediary method_3188")
+              elif refmaps:
+                  rm = z.read(refmaps[0]).decode("utf-8")
+                  print(rm)
+                  assert "method_3188" in rm, "Refmap missing method_3188"
+                  print("OK: GameRendererMixin mapped via refmap")
+              else:
+                  print(out)
+                  raise SystemExit("FAIL: GameRendererMixin still unmapped and no refmap present!")
+          PYEOF
+
+      - uses: actions/upload-artifact@v7
         with:
           name: iosmc-fabric-1.21.1-mod
           path: mc-mod/build/libs/iosmc-fabric-1.21.1-*.jar

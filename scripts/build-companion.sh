@@ -261,6 +261,8 @@ replace_exact(
             ui.switchRow(g, getString(R.string.stop_on_remove), getString(R.string.stop_on_remove_detail),
                     prefs.getBoolean(BackgroundService.STOP_ON_REMOVE, false),
                     (button, checked) -> prefs.edit().putBoolean(BackgroundService.STOP_ON_REMOVE, checked).apply());
+            LinearLayout cacheGroup = group("iOS Cache & Repair");
+            McBridgeServer.addIconsCacheRow(this, cacheGroup);
             LinearLayout mcGroup = group("Minecraft Bridge");
             ui.switchRow(mcGroup, "Enable Minecraft Bridge", McBridgeServer.statusSummary(this),
                     McBridgeServer.isEnabled(this),
@@ -277,13 +279,13 @@ replace_exact(
                 McBridgeServer.regenerateToken(this);
                 render();
             });
-            row(mcGroup, "Apply Low-Res MC Preset (640x1384@2, 60 Hz, 512 MiB GPU)",
+            row(mcGroup, "Apply Low-Res MC Preset (390pt @ 2x, 60 Hz, 512 MiB GPU)",
                     "Prevents jetsam wallpaper/Gallery crashes & halves GPU load with MojoLauncher", v -> {
                 McBridgeServer.applyLowResPreset(this);
                 render();
                 new android.app.AlertDialog.Builder(this)
                         .setTitle("Restart iOS to apply preset?")
-                        .setMessage("Saved 640x1384@2 + 60 Hz + 512 MiB GPU surface RAM. Restart iOS now so it takes effect immediately.")
+                        .setMessage("Saved 390pt @ 2x + 60 Hz + 512 MiB GPU surface RAM. Restart iOS now so it takes effect immediately.")
                         .setPositiveButton("Restart iOS Now", (d, w) -> {
                             final android.content.Context app = getApplicationContext();
                             new Thread(() -> {

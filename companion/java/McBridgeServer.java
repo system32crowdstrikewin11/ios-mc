@@ -112,10 +112,10 @@ final class McBridgeServer {
         }
     }
 
-    /** Applies locked Phase 0 low-res scaling preset: 320pt @ 2x (640x1384@2) + 60 Hz cap. */
+    /** Applies fullscreen-safe low-res scaling preset: 390pt @ 2x (stock iPhone 14 width) + 60 Hz cap. */
     static void applyLowResPreset(Context c) {
         c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE).edit()
-                .putInt(PhoneDisplay.WIDTH, 320)
+                .putInt(PhoneDisplay.WIDTH, 390)
                 .putInt(PhoneDisplay.SCALE, 2)
                 .commit();
         Gpu.RefreshMode.HZ60.save(c);
@@ -701,5 +701,232 @@ final class McBridgeServer {
     private static void closeQuiet(java.io.Closeable c) {
         if (c == null) return;
         try { c.close(); } catch (IOException ignored) {}
+    }
+
+    private static final String ICONS_CACHE_REL =
+            "root/private/var/containers/Shared/SystemGroup/"
+            + "systemgroup.com.apple.lsd.iconscache/Library/Caches/com.apple.IconsCache";
+
+    static File iconsCacheRoot(Context c) {
+        return new File(Kernel.home(c), ICONS_CACHE_REL);
+    }
+
+    private static final class CacheStats {
+        int dirs;
+        int files;
+        long bytes;
+        final StringBuilder listing = new StringBuilder();
+    }
+
+    private static CacheStats scanIconsCache(File base) {
+        CacheStats st = new CacheStats();
+        if (!base.exists() || !base.isDirectory()) {
+            st.listing.append("Path not created yet:\n").append(base.getAbsolutePath());
+            return st;
+        }
+        File[] children = base.listFiles();
+        if (children == null || children.length == 0) {
+            st.listing.append("com.apple.IconsCache is empty.");
+            return st;
+        }
+        java.util.Arrays.sort(children, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        int shown = 0;
+        for (File child : children) {
+            if (child.isDirectory()) {
+                st.dirs++;
+                File[] sub = child.listFiles();
+                int subCount = 0;
+                long subBytes = 0;
+                if (sub != null) {
+                    java.util.Arrays.sort(sub, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+                    for (File f : sub) {
+                        if (f.isFile()) {
+                            subCount++;
+                            subBytes += f.length();
+                        } else if (f.isDirectory()) {
+                            subCount += countFilesRecursive(f);
+                            subBytes += sumBytesRecursive(f);
+                        }
+                    }
+                }
+                st.files += subCount;
+                st.bytes += subBytes;
+                st.listing.append("[DIR] ").append(child.getName())
+                        .append(" (").append(subCount).append(" files, ")
+                        .append(formatBytes(subBytes)).append(")\n");
+                if (sub != null) {
+                    for (File f : sub) {
+                        if (shown >= 60) {
+                            st.listing.append("  ... (more files hidden)\n");
+                            break;
+                        }
+                        st.listing.append("  • ").append(f.getName());
+                        if (f.isFile()) {
+                            st.listing.append(" (").append(formatBytes(f.length())).append(")");
+                        }
+                        st.listing.append("\n");
+                        shown++;
+                    }
+                }
+            } else {
+                st.files++;
+                st.bytes += child.length();
+                if (shown < 60) {
+                    st.listing.append("• ").append(child.getName())
+                            .append(" (").append(formatBytes(child.length())).append(")\n");
+                    shown++;
+                }
+            }
+        }
+        return st;
+    }
+
+    private static int countFilesRecursive(File dir) {
+        File[] list = dir.listFiles();
+        if (list == null) return 0;
+        int n = 0;
+        for (File f : list) n += f.isDirectory() ? countFilesRecursive(f) : 1;
+        return n;
+    }
+
+    private static long sumBytesRecursive(File dir) {
+        File[] list = dir.listFiles();
+        if (list == null) return 0;
+        long total = 0;
+        for (File f : list) total += f.isDirectory() ? sumBytesRecursive(f) : f.length();
+        return total;
+    }
+
+    /** Deletes all cached files inside com.apple.IconsCache and its UUID subfolders while preserving folder structure. */
+    private static int[] wipeIconsCacheFiles(File base) {
+        int deleted = 0;
+        int failed = 0;
+        if (!base.exists() || !base.isDirectory()) return new int[]{0, 0};
+        File[] children = base.listFiles();
+        if (children == null) return new int[]{0, 0};
+        for (File child : children) {
+            if (child.isDirectory()) {
+                int[] sub = wipeDirContents(child, false);
+                deleted += sub[0];
+                failed += sub[1];
+            } else {
+                if (child.delete()) deleted++;
+                else failed++;
+            }
+        }
+        return new int[]{deleted, failed};
+    }
+
+    private static int[] wipeDirContents(File dir, boolean deleteSelf) {
+        int deleted = 0;
+        int failed = 0;
+        File[] list = dir.listFiles();
+        if (list != null) {
+            for (File f : list) {
+                if (f.isDirectory()) {
+                    int[] sub = wipeDirContents(f, true);
+                    deleted += sub[0];
+                    failed += sub[1];
+                } else {
+                    if (f.delete()) deleted++;
+                    else failed++;
+                }
+            }
+        }
+        if (deleteSelf) {
+            if (!dir.delete()) failed++;
+        }
+        return new int[]{deleted, failed};
+    }
+
+    private static String formatBytes(long b) {
+        if (b < 1024) return b + " B";
+        if (b < 1024 * 1024) return String.format(Locale.US, "%.1f KB", b / 1024.0);
+        return String.format(Locale.US, "%.2f MB", b / (1024.0 * 1024.0));
+    }
+
+    private static String iconsCacheSummary(Context c) {
+        CacheStats st = scanIconsCache(iconsCacheRoot(c));
+        if (st.dirs == 0 && st.files == 0) return "Empty (no cached icon files)";
+        return String.format(Locale.US, "%d folder(s) · %d file(s) · %s — tap to browse or wipe",
+                st.dirs, st.files, formatBytes(st.bytes));
+    }
+
+    static void addIconsCacheRow(android.app.Activity activity, android.widget.LinearLayout parent) {
+        float d = activity.getResources().getDisplayMetrics().density;
+        int padH = Math.round(16 * d);
+        int padV = Math.round(14 * d);
+
+        android.widget.LinearLayout row = new android.widget.LinearLayout(activity);
+        row.setOrientation(android.widget.LinearLayout.VERTICAL);
+        row.setPadding(padH, padV, padH, padV);
+        row.setClickable(true);
+        row.setFocusable(true);
+        android.util.TypedValue bg = new android.util.TypedValue();
+        if (activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, bg, true)) {
+            row.setBackgroundResource(bg.resourceId);
+        }
+
+        android.widget.TextView title = new android.widget.TextView(activity);
+        title.setText("iOS IconsCache Browser & Wipe");
+        title.setTextSize(15f);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setTextColor(0xFFFFFFFF);
+
+        android.widget.TextView subtitle = new android.widget.TextView(activity);
+        subtitle.setText(iconsCacheSummary(activity));
+        subtitle.setTextSize(12.5f);
+        subtitle.setTextColor(0xFFB0B8C4);
+        subtitle.setPadding(0, Math.round(3 * d), 0, 0);
+
+        row.addView(title);
+        row.addView(subtitle);
+        row.setOnClickListener(v -> showIconsCacheDialog(activity, subtitle));
+        parent.addView(row);
+    }
+
+    private static void showIconsCacheDialog(android.app.Activity activity, android.widget.TextView subtitle) {
+        File root = iconsCacheRoot(activity);
+        CacheStats st = scanIconsCache(root);
+        float d = activity.getResources().getDisplayMetrics().density;
+
+        android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
+        android.widget.TextView body = new android.widget.TextView(activity);
+        body.setPadding(Math.round(20 * d), Math.round(12 * d), Math.round(20 * d), Math.round(8 * d));
+        body.setTextSize(12f);
+        body.setTypeface(android.graphics.Typeface.MONOSPACE);
+        body.setTextIsSelectable(true);
+        body.setText("Location:\n" + root.getAbsolutePath() + "\n\n"
+                + "Total: " + st.dirs + " folder(s), " + st.files + " file(s), " + formatBytes(st.bytes) + "\n\n"
+                + st.listing.toString());
+        scroll.addView(body);
+
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle("com.apple.IconsCache")
+                .setView(scroll)
+                .setPositiveButton("Wipe All Cache", (dlg, which) -> {
+                    int[] res = wipeIconsCacheFiles(root);
+                    subtitle.setText(iconsCacheSummary(activity));
+                    android.widget.Toast.makeText(activity,
+                            "Cleared " + res[0] + " icon cache file(s)"
+                                    + (res[1] > 0 ? " (" + res[1] + " failed)" : ""),
+                            android.widget.Toast.LENGTH_LONG).show();
+                })
+                .setNeutralButton("Wipe & Restart iOS", (dlg, which) -> {
+                    int[] res = wipeIconsCacheFiles(root);
+                    subtitle.setText(iconsCacheSummary(activity));
+                    android.widget.Toast.makeText(activity,
+                            "Cleared " + res[0] + " file(s) — restarting iOS...",
+                            android.widget.Toast.LENGTH_SHORT).show();
+                    Context app = activity.getApplicationContext();
+                    new Thread(() -> {
+                        Kernel.restart(app);
+                        activity.runOnUiThread(() -> activity.startActivity(
+                                new android.content.Intent(app, MainActivity.class)
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)));
+                    }, "mc-iconscache-restart").start();
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 }

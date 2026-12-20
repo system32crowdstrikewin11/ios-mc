@@ -10,7 +10,10 @@
   "license": "GPL-3.0-or-later",
   "environment": "*",
   "mixins": [
-    "iosmc.mixins.json"
+    {
+      "config": "iosmc.client.mixins.json",
+      "environment": "client"
+    }
   ],
   "entrypoints": {
     "main": [
