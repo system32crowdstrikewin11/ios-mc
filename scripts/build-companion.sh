@@ -33,7 +33,7 @@ fi
 
 rm -rf "$WORK"
 mkdir -p "$WORK"
-cp -a "$SRC_IDROID/app" "$SRC_IDROID/kernel" "$SRC_IDROID/tools" "$SRC_IDROID/LICENSE" "$WORK/"
+cp -a "$SRC_IDROID/CMakeLists.txt" "$SRC_IDROID/app" "$SRC_IDROID/kernel" "$SRC_IDROID/tools" "$SRC_IDROID/LICENSE" "$WORK/"
 
 # Apply deterministic rebranding & bridge patches with strict anchor verification
 python3 - "$WORK" "$ROOT/companion" "$APP_PACKAGE" "$APP_PACKAGE_PATH" "$APP_JNI_PREFIX" "$APP_NAME" "$DISPLAY_SOCKET_NAME" <<'PYEOF'
@@ -62,6 +62,15 @@ replace_exact(
     '#define IDROID_DISPLAY_LINK_NAME "idroid-display"',
     f'#define IDROID_DISPLAY_LINK_NAME "{sock_name}"',
     "display_link.h socket name",
+)
+
+# 1b. Raise kMaxQlimit above kDefaultQlimit so FigRemoteQueue (AVCaptureVideoDataOutput)
+# can bump MACH_PORT_LIMITS_INFO via MIG 3218 without KERN_INVALID_VALUE (err=-16662, iDroid #2658).
+replace_exact(
+    work / "kernel/ipc.cpp",
+    "constexpr uint32_t kDefaultQlimit = 1024;\nconstexpr uint32_t kMaxQlimit = 1024;",
+    "constexpr uint32_t kDefaultQlimit = 1024;\nconstexpr uint32_t kMaxQlimit = 65536;",
+    "ipc.cpp kMaxQlimit for FigRemoteQueue",
 )
 
 # 2. Copy native bridge_tap.{h,c} and patch app/jni/display.c
@@ -617,8 +626,18 @@ for rj in $RUNTIME_JARS; do printf '%s\n' "$rj" >> "$O/dex-args.txt"; done
 "$BT/d8" --lib "$JAR" --min-api 26 --output "$O/dex" "@$O/dex-args.txt"
 (cd "$O/dex" && zip -q -j ../base.apk classes.dex)
 
-# Copy unmodified upstream native libraries & assets, then overwrite libidroidpanel.so and libidroidrelay.so with our patched builds
+# Copy unmodified upstream native libraries & assets, then overwrite libikernel.so, libidroidpanel.so, and libidroidrelay.so with our patched builds
 cp "$UP"/lib/arm64-v8a/*.so "$O/lib/arm64-v8a/"
+CMAKE_GEN=()
+command -v ninja >/dev/null && CMAKE_GEN=(-G Ninja)
+cmake -S "$WORK" -B "$WORK/build/ikernel" "${CMAKE_GEN[@]}" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-33
+cmake --build "$WORK/build/ikernel" -j"$(nproc 2>/dev/null || echo 4)"
+STRIP="$NDK/toolchains/llvm/prebuilt/$(ls "$NDK/toolchains/llvm/prebuilt" | head -1)/bin/llvm-strip"
+cp "$WORK/build/ikernel/ikernel" "$O/lib/arm64-v8a/libikernel.so"
+"$STRIP" --strip-debug "$O/lib/arm64-v8a/libikernel.so"
+echo "Built patched libikernel.so: $(sha256sum "$O/lib/arm64-v8a/libikernel.so" | awk '{print $1}')"
 "$CC" -O2 -Wall -Wextra -Werror -Wno-unused-parameter -shared -fPIC \
   -o "$O/lib/arm64-v8a/libidroidpanel.so" \
   "$WORK/app/jni/display.c" "$WORK/app/jni/bridge_tap.c" "$WORK/app/jni/video.c" \

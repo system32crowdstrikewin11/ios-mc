@@ -33,6 +33,7 @@ jobs:
           [ -d "$ANDROID_HOME/ndk/$NDK_VER" ] || yes | "$SDKMANAGER" "ndk;$NDK_VER" >/dev/null
           [ -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ] || yes | "$SDKMANAGER" "platforms;android-37.0" >/dev/null
           echo "ANDROID_NDK=$ANDROID_HOME/ndk/$NDK_VER" >> "$GITHUB_ENV"
+          command -v ninja >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q ninja-build; }
       - name: Cache verified upstream iDroid-beta.apk
         uses: actions/cache@v6
         with:
@@ -43,7 +44,7 @@ jobs:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE }}
         run: |
           ./scripts/build-companion.sh
-          unzip -l out/iosmc-companion.apk | grep -E 'libidroidpanel\.so|libidroidrelay\.so|libgpuhost\.so|libvulkan_panfrost\.so|classes\.dex'
+          unzip -l out/iosmc-companion.apk | grep -E 'libikernel\.so|libidroidpanel\.so|libidroidrelay\.so|libgpuhost\.so|libvulkan_panfrost\.so|classes\.dex'
       - uses: actions/upload-artifact@v7
         with:
           name: iosmc-companion-apk
